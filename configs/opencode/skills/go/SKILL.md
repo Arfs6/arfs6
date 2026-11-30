@@ -1,7 +1,6 @@
 ---
 name: go
 description: Go workflows for modules, formatting, tests, errors, context, concurrency, and resource cleanup. Use when writing or reviewing Go.
-compatibility: opencode
 ---
 
 # Go

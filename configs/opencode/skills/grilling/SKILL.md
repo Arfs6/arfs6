@@ -1,7 +1,6 @@
 ---
 name: grilling
 description: Stress-test a plan, decision, or idea with rounds of focused questions. Use when the user asks to be grilled or wants their thinking challenged before implementation.
-compatibility: opencode
 ---
 
 # Grilling

@@ -1,7 +1,6 @@
 ---
-name: Writing for agents
+name: writing-for-agents
 description: Write or edit AGENTS.md, skills, commands, and other documents an agent reads. Use when changing instructions or agent-facing docs in this config.
-compatibility: opencode
 ---
 
 # Writing for agents

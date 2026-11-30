@@ -1,7 +1,6 @@
 ---
 name: html
 description: Accessible semantic HTML for documents, forms, navigation, headings, media, and screen-reader navigation. Use when writing or reviewing HTML.
-compatibility: opencode
 ---
 
 # HTML

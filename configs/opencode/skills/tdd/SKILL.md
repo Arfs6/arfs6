@@ -1,7 +1,6 @@
 ---
 name: tdd
 description: Test-driven development with a red-green loop. Use when the user asks to build a feature or fix a bug test-first, mentions red-green-refactor, or wants integration tests.
-compatibility: opencode
 ---
 
 # Test-driven development

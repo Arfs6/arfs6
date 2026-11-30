@@ -185,6 +185,15 @@ central record roots. After editing:
 ./sync.sh
 ```
 
+The setup also links the shared `AGENTS.md` into `~/.codex/AGENTS.md`, and
+links each OpenCode skill into `~/.agents/skills/`. Since both applications
+read those same source files, edits to shared instructions and existing skills
+appear in Codex immediately. New skills need one `./setup.sh --no-timer` run to
+add their Codex link. Codex MCP settings use its own `config.toml`; the
+Playwright server is mirrored there. OpenCode model names, permission rules,
+TUI settings, and custom agent definitions have no direct one-to-one Codex
+mapping and remain OpenCode-specific.
+
 Useful checks:
 
 ```bash

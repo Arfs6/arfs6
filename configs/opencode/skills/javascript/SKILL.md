@@ -1,7 +1,6 @@
 ---
 name: javascript
 description: JavaScript workflows for package managers, modules, async code, testing, linting, and browser or Node.js boundaries. Use when writing or reviewing JavaScript.
-compatibility: opencode
 ---
 
 # JavaScript

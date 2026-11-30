@@ -1,7 +1,6 @@
 ---
 name: lua
 description: Lua workflows for modules, tables, metatables, local scope, formatting, and testing. Use when writing or reviewing Lua.
-compatibility: opencode
 ---
 
 # Lua

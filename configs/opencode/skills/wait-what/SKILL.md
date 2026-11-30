@@ -1,9 +1,8 @@
 ---
-name: Wait, what?
+name: wait-what
 description: Re-pitch the last message in plain language when it did not land or the user asks what you mean.
 metadata:
   opencode/autoinvoke: false
-compatibility: opencode
 ---
 
 # Wait, what?

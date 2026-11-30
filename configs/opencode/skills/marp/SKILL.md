@@ -1,7 +1,6 @@
 ---
 name: marp
 description: Create, format, preview, and compile Markdown presentations with Marp.
-compatibility: opencode
 ---
 
 # Marp

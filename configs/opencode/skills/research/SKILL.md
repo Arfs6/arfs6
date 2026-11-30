@@ -1,7 +1,6 @@
 ---
 name: research
 description: Investigate a question against primary sources and save cited findings as Markdown. Use for web research, current documentation, API facts, or delegated reading.
-compatibility: opencode
 ---
 
 # Research

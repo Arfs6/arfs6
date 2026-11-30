@@ -1,7 +1,6 @@
 ---
 name: Two-axis code review
 description: Review a diff since a fixed point on two axes, Standards and Spec. Use when the user asks for a deep review, a standards check, or a spec check of work since a commit, branch, or tag.
-compatibility: opencode
 ---
 
 # Two-axis code review

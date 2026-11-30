@@ -1,7 +1,6 @@
 ---
 name: zig
 description: Zig workflows for build steps, formatting, tests, allocators, error unions, and explicit memory ownership. Use when writing or reviewing Zig.
-compatibility: opencode
 ---
 
 # Zig

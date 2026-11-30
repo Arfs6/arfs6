@@ -1,7 +1,6 @@
 ---
 name: python
 description: Python workflows for environments, type hints, testing, formatting, and safe idiomatic code. Use when writing or reviewing Python.
-compatibility: opencode
 ---
 
 # Python

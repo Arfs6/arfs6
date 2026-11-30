@@ -1,7 +1,6 @@
 ---
 name: git
 description: Safe Git workflow, repository inspection, staging, diffs, history, consistent commit messages, pull request bodies, and read-first GitHub CLI usage. Use when preparing commits, writing PRs, reviewing changes, or recovering repository state.
-compatibility: opencode
 ---
 
 # Git

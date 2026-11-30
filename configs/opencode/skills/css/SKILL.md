@@ -1,7 +1,6 @@
 ---
 name: css
 description: Accessible responsive CSS with focus states, contrast, motion preferences, logical properties, and maintainable selectors. Use when writing or reviewing CSS.
-compatibility: opencode
 ---
 
 # CSS

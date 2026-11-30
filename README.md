@@ -102,6 +102,9 @@ configs/opencode/README.md         -> ~/.config/opencode/README.md
 configs/opencode/agents            -> ~/.config/opencode/agents
 configs/opencode/commands          -> ~/.config/opencode/commands
 configs/opencode/skills            -> ~/.config/opencode/skills
+configs/opencode/AGENTS.md         -> ~/.codex/AGENTS.md
+configs/opencode/skills/*          -> ~/.agents/skills/*
+configs/codex/config.toml          -> ~/.codex/config.toml
 scripts/bash/clip.sh               -> ~/.local/bin/clip
 scripts/bash/paste.sh              -> ~/.local/bin/paste
 scripts/python/match.py            -> ~/.local/bin/match
