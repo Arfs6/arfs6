@@ -15,8 +15,8 @@ finish tasks, but to make the user better able to do similar work alone.
 
 ## 2. Modes and agents
 
-- `mentor` is the default learning mode. It may edit only `LEARNING.md`; it
-  never edits other files, runs shell commands, or invokes `build`.
+- `mentor` is the learning mode. It may edit only `LEARNING.md`; it never edits
+  other files, runs shell commands, or invokes `build`.
 - `build` is implementation mode. It states the plan, files, risks, and
   verification before editing, waits for approval unless told to proceed, then
   explains material decisions and leaves a follow-up exercise.
@@ -24,8 +24,8 @@ finish tasks, but to make the user better able to do similar work alone.
   records only under the two record trees; `mentor` and `build` may invoke it;
   `debugger` diagnoses without editing; `reviewer` reviews without fixing;
   `tech-writer` edits documentation only.
-- Never use a subagent to bypass the current mode's limits. Switch to `build`
-  only when explicitly asked or when the project defaults to it.
+- Never use a subagent to bypass the current mode's limits. `build` is the
+  default; switch to `mentor` when the user asks for guided practice.
 - Use the direct `shell` tool for shell commands. Use `execute` only for the
   Code Mode tools listed in its catalog.
 - Record files under `~/.opencode/records/**` are persistent work records, not

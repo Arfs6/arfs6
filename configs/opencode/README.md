@@ -2,8 +2,8 @@
 
 This directory contains my OpenCode 2 configuration, shared between WSL and
 native Ubuntu through the `arfs6` dotfiles repository. The setup is
-learning-first: `mentor` is the global default; this repository defaults to
-`build`.
+learning-first, with `build` as the global default; `mentor` remains available
+for guided practice. This repository also defaults to `build`.
 
 ## Layout
 
@@ -43,10 +43,10 @@ repository does not keep work records.
 - `mentor`: learning-mode coach that guides you to become a better programmer
   while you write the code. It may edit only `LEARNING.md`; no other edits,
   shell commands, or `build` calls.
-- `build`: implementation-mode engineer that does the work itself and explains
-  each decision with the context needed to follow along. It states the plan and
-  risks before editing, reviews material changes with `reviewer`, runs checks,
-  and reports results.
+- `build`: default implementation-mode engineer that does the work itself and
+  explains each decision with the context needed to follow along. It states the
+  plan and risks before editing, reviews material changes with `reviewer`, runs
+  checks, and reports results.
 
 ### Subagents
 
@@ -70,7 +70,7 @@ A project can override the default in `.opencode/opencode.json`:
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "default_agent": "build"
+  "default_agent": "mentor"
 }
 ```
 

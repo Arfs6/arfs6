@@ -1,6 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "default_agent": "mentor",
+  "default_agent": "build",
   "model": "opencode/big-pickle",
   "websearch": { "provider": "random" },
   "formatter": true,
