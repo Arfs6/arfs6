@@ -11,8 +11,8 @@ for guided practice. This repository also defaults to `build`.
   ordered permissions, and hard policies.
 - `cli.json`: leader key, command palette, permission prompt, and attention
   settings.
-- `agents/`: `mentor`, `build`, `plan`, `debugger`, `reviewer`, and
-  `tech-writer`.
+- `agents/`: `mentor`, `build`, `plan`, `debugger`, `reviewer`, `tech-writer`,
+  and the hidden, no-tool `idea-polisher` used by the ideas CLI.
 - `commands/`: `/learn`, `/build`, `/implement`, `/plan`, `/audit`, `/debug`,
   `/review`, `/docs`, and `/ledger`.
 - `skills/`: short hand-written references and the vendored `playwright-cli`

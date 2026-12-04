@@ -35,3 +35,4 @@ scripts/bash/clip.sh                   ~/.local/bin/clip
 scripts/bash/paste.sh                  ~/.local/bin/paste
 scripts/python/match.py                ~/.local/bin/match
 scripts/python/battery_health.pyw      ~/.local/bin/battery_health.pyw
+scripts/python/ideas.py                ~/.local/bin/ideas

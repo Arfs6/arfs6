@@ -82,6 +82,93 @@ line instead.
 `setup.sh` also installs `~/.local/bin/arfs6-sync`, so `arfs6-sync` works from
 any directory.
 
+## Encrypted idea notes
+
+The `ideas` command stores note files in a `gocryptfs` encrypted directory in
+`~/repos/ideas` and mounts plaintext at `~/ideas`. The CLI is linked to
+`~/.local/bin/ideas` by `setup.sh`. It does not create a GitHub repository or
+configure a remote for you.
+
+### Requirements
+
+- `gocryptfs` for encrypted storage and FUSE mounting
+- `ffmpeg` for converting phone/PC recordings to the transcription format
+- A CPU build of `whisper.cpp` and its multilingual `ggml-small.bin` model
+- `opencode` for transcript polishing (optional; raw transcription is used if
+  polishing fails or `--no-polish` is passed)
+- A working systemd user manager for automatic lease expiry; without one, the
+  CLI warns you to run `ideas lock` manually
+
+The default Whisper paths are
+`~/.local/opt/whisper.cpp/build/bin/whisper-cli` and
+`~/.local/share/whisper.cpp/ggml-small.bin`. Override them with
+`IDEAS_WHISPER_BIN` and `IDEAS_WHISPER_MODEL`, or pass `--whisper-bin` and
+`--model` to `ideas capture`.
+
+### Initialize and use
+
+```bash
+ideas init
+ideas unlock                 # prompts for the vault passphrase; 60-minute lease
+ideas new "A first idea"
+ideas list
+ideas show a-first-idea
+ideas lock
+```
+
+`ideas init` creates the encrypted `vault/` directory, a small plaintext
+repository README, and a local Git repository. The passphrase is needed to
+initialize the vault; losing it means the encrypted notes cannot be recovered.
+To keep a private GitHub backup, create a private repository separately, add it
+as the `origin` remote in `~/repos/ideas`, then commit and push the ciphertext.
+The CLI never pushes anything automatically.
+
+While unlocked, files are plaintext under `~/ideas` and are readable by other
+processes running as the same user. The CLI starts a systemd user timer to
+unmount after the lease. A read command outside an active lease mounts the vault
+read-only, prompts for the passphrase, then unmounts when that command finishes.
+This is a soft lock: open files or a busy FUSE mount can delay cleanup. Plaintext
+may also remain in memory or swap. Do not treat the lease as protection from
+malware or another process running as your account.
+
+Notes are Markdown with title, status (`seed`, `developing`, `ready`, `parked`,
+or `done`), tags, summary, and `depends_on` slugs in front matter. Use
+`ideas deps add <slug> <dependency>` and `ideas deps show <slug>` to manage and
+inspect relationships. `ideas search <text>` searches note content and metadata.
+
+Capture an audio idea with:
+
+```bash
+ideas capture ~/Downloads/voice-memo.m4a
+ideas capture recording.wav --title "Project thought" --tag product --keep-audio
+```
+
+Capture locks the vault before conversion, transcribes locally, and checks
+Whisper's detected language while the vault is closed. Non-English or
+undetected language stops capture and keeps the original audio. On success it
+mounts briefly to save the note and transcript, deletes the original audio
+unless `--keep-audio` was supplied, then locks the vault again. Deletion is a
+normal filesystem unlink, not guaranteed secure erasure on SSDs or backed-up
+filesystems. The transcript is passed to the configured OpenCode model for
+polishing before the vault is mounted; that step sends the transcript to the
+selected model provider. Use `--no-polish` if you want to avoid that transfer.
+
+Useful commands:
+
+```text
+ideas status                  Show mount and lease state
+ideas list --status seed      Filter by status
+ideas list --tag product      Filter by tag
+ideas edit <slug>             Open a note in $IDEAS_EDITOR, $VISUAL, or $EDITOR
+ideas deps add <slug> <slug>  Add a dependency (cycles are rejected)
+ideas capture <audio>         Transcribe and polish an audio file
+```
+
+The vault and lease locations can be changed with `IDEAS_REPO`, `IDEAS_MOUNT`,
+and `IDEAS_STATE_DIR`. The lease defaults to 60 minutes and can be changed with
+`IDEAS_LEASE_MINUTES` or the global `--lease-minutes` option; leases are capped
+at seven days.
+
 ## Managed files
 
 The mapping lives in [`dotfiles.manifest`](./dotfiles.manifest):
@@ -109,6 +196,7 @@ scripts/bash/clip.sh               -> ~/.local/bin/clip
 scripts/bash/paste.sh              -> ~/.local/bin/paste
 scripts/python/match.py            -> ~/.local/bin/match
 scripts/python/battery_health.pyw  -> ~/.local/bin/battery_health.pyw
+scripts/python/ideas.py            -> ~/.local/bin/ideas
 ```
 
 To add another file or directory, put it in this repository, add a line to

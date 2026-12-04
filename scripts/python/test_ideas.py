@@ -1,0 +1,391 @@
+#!/usr/bin/python3
+
+import contextlib
+import io
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ideas
+
+
+class FakeVault(ideas.Vault):
+    def __init__(self, root):
+        super().__init__(root / "repo", root / "mount", root / "state")
+        self.repo.mkdir(parents=True)
+        self.cipher_dir.mkdir()
+        self.notes_dir.mkdir(parents=True)
+        self.transcripts_dir.mkdir(parents=True)
+        self.write_access_active = False
+        self.lock_calls = 0
+
+    @ideas.contextlib.contextmanager
+    def read_access(self):
+        yield self.mount
+
+    @ideas.contextlib.contextmanager
+    def write_access(self):
+        self.write_access_active = True
+        try:
+            yield self.mount
+        finally:
+            self.write_access_active = False
+
+    def lock(self, *, quiet=False, expected_unit=None):
+        self.lock_calls += 1
+        return super().lock(quiet=quiet, expected_unit=expected_unit)
+
+
+class FakeCapture(ideas.CapturePipeline):
+    def __init__(self, vault, config, *, language="en", text="A useful idea.", result=None):
+        super().__init__(vault, config)
+        self.language = language
+        self.text = text
+        self.result = result
+
+    def convert(self, source, destination):
+        if self.vault.write_access_active:
+            raise AssertionError("vault was mounted during audio conversion")
+        destination.write_bytes(b"fake wav")
+
+    def transcribe(self, wav):
+        if self.vault.write_access_active:
+            raise AssertionError("vault was mounted during transcription")
+        return self.text, self.language
+
+    def polish(self, transcript_path):
+        if self.vault.write_access_active:
+            raise AssertionError("vault was mounted during transcript polishing")
+        if isinstance(self.result, Exception):
+            raise self.result
+        if self.result is None:
+            return {
+                "title": "Polished idea",
+                "summary": "A short summary.",
+                "status": "developing",
+                "tags": ["test tag"],
+                "depends_on": [],
+                "body": "A clearer explanation.",
+            }
+        return self.result
+
+
+class ReadOnlyMountVault(ideas.Vault):
+    def __init__(self, root):
+        super().__init__(root / "repo", root / "mount", root / "state")
+        self.mounted = True
+        self.mode = "ro"
+        self.reopened = False
+        self.notes_dir.mkdir(parents=True)
+        self.transcripts_dir.mkdir(parents=True)
+
+    def ensure_initialized(self):
+        return None
+
+    def is_mounted(self):
+        return self.mounted
+
+    def mount_mode(self):
+        return self.mode if self.mounted else None
+
+    def lease_valid(self):
+        return True
+
+    def _unlock_unlocked(self, minutes=None, *, quiet=False):
+        self.reopened = True
+        self.mounted = True
+        self.mode = "rw"
+
+
+class UnlockRollbackVault(ideas.Vault):
+    def __init__(self, root):
+        super().__init__(root / "repo", root / "mount", root / "state")
+        self.mounted = False
+        self.stopped_units = []
+
+    def ensure_initialized(self):
+        return None
+
+    def is_mounted(self):
+        return self.mounted
+
+    def _mount(self, mode="rw"):
+        self.mounted = True
+
+    def _unmount(self):
+        self.mounted = False
+
+    def _schedule_lock(self, seconds):
+        return "test-lock"
+
+    def _stop_lock_unit(self, unit):
+        self.stopped_units.append(unit)
+
+    def _write_lease(self, expires, unit):
+        raise OSError("simulated state storage failure")
+
+
+class FailedDeleteVault(FakeVault):
+    def forget_audio(self, audio, *, keep):
+        return False
+
+
+class IdeasTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.vault = FakeVault(self.root)
+        self.config = ideas.Config(
+            repo=self.vault.repo,
+            mount=self.vault.mount,
+            state_dir=self.vault.state_dir,
+        )
+
+    def test_note_markdown_round_trip(self):
+        note = self.vault.create_note(
+            title="A title: with punctuation",
+            body="First paragraph.\n\n- A detail",
+            status="ready",
+            tags=["Audio Ideas", "private"],
+            summary="A summary: with punctuation.",
+        )
+
+        restored = ideas.Note.from_markdown(
+            self.vault.note_path(note.slug).read_text(encoding="utf-8"),
+            self.vault.note_path(note.slug),
+        )
+
+        self.assertEqual(restored.title, note.title)
+        self.assertEqual(restored.status, "ready")
+        self.assertEqual(restored.tags, ["audio-ideas", "private"])
+        self.assertEqual(restored.summary, note.summary)
+        self.assertEqual(restored.body, note.body)
+
+    def test_inline_front_matter_list_preserves_quoted_commas(self):
+        self.assertEqual(
+            ideas.parse_scalar_list('["first, item", "second"]'),
+            ["first, item", "second"],
+        )
+
+    def test_polisher_ignores_non_object_json_events(self):
+        response = {
+            "title": "Polished",
+            "summary": "Summary",
+            "status": "seed",
+            "tags": [],
+            "depends_on": [],
+            "body": "Body",
+        }
+        events = "\n".join(
+            [
+                "true",
+                "[]",
+                '{"type":"text","part":"not-an-object"}',
+                ideas.json.dumps({"type": "text", "part": {"text": ideas.json.dumps(response)}}),
+            ]
+        )
+        process = ideas.subprocess.CompletedProcess([], 0, events, "")
+        pipeline = ideas.CapturePipeline(self.vault, self.config)
+
+        with mock.patch.object(ideas, "resolve_executable", return_value="/fake/opencode"):
+            with mock.patch.object(ideas, "run_capture", return_value=process):
+                result = pipeline.polish(self.root / "transcript.txt")
+
+        self.assertEqual(result, response)
+
+    def test_dependency_tree_and_cycle_rejection(self):
+        base = self.vault.create_note(title="Base idea", body="Base")
+        next_note = self.vault.create_note(title="Next idea", body="Next")
+        self.vault.add_dependency(next_note.slug, base.slug)
+
+        self.assertEqual(
+            self.vault.dependency_tree(next_note.slug),
+            ["- Next idea [next-idea]", "  - Base idea [base-idea]"],
+        )
+        with self.assertRaisesRegex(ideas.IdeasError, "dependency cycle"):
+            self.vault.add_dependency(base.slug, next_note.slug)
+
+    def test_capture_polishes_writes_transcript_and_deletes_audio(self):
+        audio = self.root / "voice memo.m4a"
+        audio.write_bytes(b"audio")
+        pipeline = FakeCapture(self.vault, self.config)
+
+        note = pipeline.run(audio)
+
+        self.assertEqual(self.vault.lock_calls, 2)
+        self.assertEqual(note.title, "Polished idea")
+        self.assertEqual(note.tags, ["test-tag"])
+        self.assertEqual(note.body, "A clearer explanation.\n")
+        self.assertFalse(audio.exists())
+        transcript = self.vault.transcripts_dir / f"{note.slug}.md"
+        self.assertIn("A useful idea.", transcript.read_text(encoding="utf-8"))
+
+    def test_capture_rejects_non_english_and_keeps_audio(self):
+        audio = self.root / "foreign.wav"
+        audio.write_bytes(b"audio")
+        pipeline = FakeCapture(self.vault, self.config, language="fr")
+
+        with self.assertRaisesRegex(ideas.LanguageError, "not English"):
+            pipeline.run(audio)
+
+        self.assertTrue(audio.exists())
+        self.assertEqual(self.vault.all_notes(), {})
+
+    def test_capture_rejects_missing_language_detection(self):
+        audio = self.root / "unknown-language.wav"
+        audio.write_bytes(b"audio")
+        pipeline = FakeCapture(self.vault, self.config, language="")
+
+        with self.assertRaisesRegex(ideas.LanguageError, "could not detect"):
+            pipeline.run(audio)
+
+        self.assertTrue(audio.exists())
+        self.assertEqual(self.vault.all_notes(), {})
+
+    def test_capture_falls_back_to_transcript_when_polisher_fails(self):
+        audio = self.root / "raw-thought.mp3"
+        audio.write_bytes(b"audio")
+        pipeline = FakeCapture(
+            self.vault,
+            self.config,
+            text="A raw thought without a polished title.",
+            result=ideas.IdeasError("offline"),
+        )
+
+        note = pipeline.run(audio, polish=True)
+
+        self.assertEqual(note.title, "Raw Thought")
+        self.assertEqual(note.body, "A raw thought without a polished title.\n")
+        self.assertEqual(note.source, "audio:raw-thought.mp3")
+        self.assertFalse(audio.exists())
+
+    def test_capture_records_audio_unlink_failure(self):
+        audio = self.root / "undeletable.wav"
+        audio.write_bytes(b"audio")
+        vault = FailedDeleteVault(self.root / "failed-delete")
+        pipeline = FakeCapture(vault, self.config)
+
+        pipeline.run(audio)
+
+        self.assertTrue(audio.exists())
+        self.assertFalse(pipeline.audio_deleted)
+
+    def test_capture_cli_reports_audio_unlink_failure_truthfully(self):
+        note = ideas.Note(title="Done", slug="done")
+        pipeline = SimpleNamespace(run=lambda *args, **kwargs: note, audio_deleted=False)
+        args = SimpleNamespace(
+            whisper_bin=None,
+            model=None,
+            agent=None,
+            audio="still-here.wav",
+            title=None,
+            status=None,
+            tag=[],
+            depends_on=[],
+            keep_audio=False,
+            no_polish=False,
+        )
+        output = io.StringIO()
+        error = io.StringIO()
+        with mock.patch.object(ideas, "CapturePipeline", return_value=pipeline):
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(error):
+                result = ideas.command_capture(args, self.config, self.vault)
+
+        self.assertEqual(result, 0)
+        self.assertIn("audio remains", error.getvalue())
+        self.assertNotIn("audio deleted", output.getvalue())
+
+    def test_status_handles_malformed_expiry(self):
+        self.vault.read_lease = lambda: {"expires": "not-a-number"}
+        args = SimpleNamespace(json=True)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            result = ideas.command_status(args, self.config, self.vault)
+
+        self.assertEqual(result, 0)
+        self.assertIn('"lease_expires": null', output.getvalue())
+
+    def test_status_handles_expiry_too_large_for_float(self):
+        self.vault.read_lease = lambda: {"expires": 10**10000}
+        args = SimpleNamespace(json=True)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            result = ideas.command_status(args, self.config, self.vault)
+
+        self.assertEqual(result, 0)
+        self.assertIn('"lease_expires": null', output.getvalue())
+
+    def test_stale_auto_lock_cannot_close_a_renewed_lease(self):
+        self.vault.read_lease = lambda: {
+            "unit": "new-lock",
+            "expires": time.time() + 60,
+        }
+        self.vault._lock_unlocked = mock.Mock()
+
+        self.vault.lock(quiet=True, expected_unit="old-lock")
+
+        self.vault._lock_unlocked.assert_not_called()
+
+    def test_unlock_rolls_back_mount_when_lease_persistence_fails(self):
+        vault = UnlockRollbackVault(self.root / "unlock-rollback")
+
+        with self.assertRaisesRegex(OSError, "simulated state storage failure"):
+            vault.unlock(quiet=True)
+
+        self.assertFalse(vault.mounted)
+        self.assertEqual(vault.stopped_units, ["test-lock"])
+        self.assertFalse(vault.lease_file.exists())
+
+    def test_unlock_rejects_excessive_lease_before_mounting(self):
+        vault = UnlockRollbackVault(self.root / "long-lease")
+        vault.lease_minutes = ideas.MAX_LEASE_MINUTES + 1
+
+        with self.assertRaisesRegex(ideas.IdeasError, "between 1 and"):
+            vault.unlock(quiet=True)
+
+        self.assertFalse(vault.mounted)
+
+    def test_write_access_reopens_a_read_only_mount(self):
+        vault = ReadOnlyMountVault(self.root / "read-only-mount")
+
+        with vault.write_access():
+            self.assertEqual(vault.mount_mode(), "rw")
+
+        self.assertTrue(vault.reopened)
+
+    def test_operation_lock_serializes_threads(self):
+        first_inside = threading.Event()
+        release_first = threading.Event()
+        second_inside = threading.Event()
+
+        def first_operation():
+            with self.vault.operation_lock():
+                first_inside.set()
+                release_first.wait(2)
+
+        def second_operation():
+            first_inside.wait(2)
+            with self.vault.operation_lock():
+                second_inside.set()
+
+        first = threading.Thread(target=first_operation)
+        second = threading.Thread(target=second_operation)
+        first.start()
+        second.start()
+        self.assertTrue(first_inside.wait(1))
+        self.assertFalse(second_inside.wait(0.05))
+        release_first.set()
+        self.assertTrue(second_inside.wait(1))
+        first.join(1)
+        second.join(1)
+
+
+if __name__ == "__main__":
+    unittest.main()
