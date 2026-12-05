@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -140,9 +141,32 @@ def default_whisper_model() -> Path:
 
 
 def default_fusermount() -> str:
-    if shutil.which("fusermount3"):
-        return "fusermount3"
-    return "fusermount"
+    privileged = find_privileged_fusermount(
+        [
+            "/usr/bin/fusermount3",
+            "/bin/fusermount3",
+            "/usr/bin/fusermount",
+            "/bin/fusermount",
+        ]
+    )
+    if privileged:
+        return privileged
+    return shutil.which("fusermount3") or shutil.which("fusermount") or "fusermount3"
+
+
+def find_privileged_fusermount(candidates: List[str]) -> Optional[str]:
+    for candidate in candidates:
+        try:
+            details = os.stat(candidate)
+        except OSError:
+            continue
+        if (
+            details.st_uid == 0
+            and details.st_mode & stat.S_ISUID
+            and os.access(candidate, os.X_OK)
+        ):
+            return candidate
+    return None
 
 
 def resolve_executable(value: Any, label: str) -> str:
@@ -162,9 +186,14 @@ def tail(text: Optional[str], limit: int = 1600) -> str:
     return value[-limit:]
 
 
-def run_streaming(cmd: List[str], description: str) -> None:
+def run_streaming(
+    cmd: List[str],
+    description: str,
+    *,
+    env: Optional[Dict[str, str]] = None,
+) -> None:
     try:
-        proc = subprocess.run(cmd)
+        proc = subprocess.run(cmd, env=env)
     except FileNotFoundError:
         raise IdeasError(f"{description}: command not found: {cmd[0]}") from None
     if proc.returncode != 0:
@@ -468,7 +497,7 @@ class Vault:
         *,
         lease_minutes: int = 60,
         gocryptfs: str = "gocryptfs",
-        fusermount: str = "fusermount3",
+        fusermount: Optional[str] = None,
         systemd_run: str = "systemd-run",
         systemctl: str = "systemctl",
     ) -> None:
@@ -477,7 +506,7 @@ class Vault:
         self.state_dir = Path(state_dir).expanduser()
         self.lease_minutes = lease_minutes
         self.gocryptfs = gocryptfs
-        self.fusermount = fusermount
+        self.fusermount = fusermount or default_fusermount()
         self.systemd_run = systemd_run
         self.systemctl = systemctl
         self.cipher_dir = self.repo / "vault"
@@ -500,7 +529,10 @@ class Vault:
 
     @property
     def initialized(self) -> bool:
-        return (self.cipher_dir / ".gocryptfs.conf").is_file()
+        return any(
+            (self.cipher_dir / name).is_file()
+            for name in ("gocryptfs.conf", ".gocryptfs.conf")
+        )
 
     def ensure_initialized(self) -> None:
         if not self.initialized:
@@ -641,14 +673,22 @@ class Vault:
         if self.is_mounted():
             return
         command = resolve_executable(self.gocryptfs, "gocryptfs")
+        mount_env = self._mount_environment()
         self.mount.mkdir(parents=True, exist_ok=True)
         cmd = [command]
         if mode == "ro":
             cmd.append("-ro")
         cmd.extend([str(self.cipher_dir), str(self.mount)])
-        run_streaming(cmd, f"mounting {self.mount}")
+        run_streaming(cmd, f"mounting {self.mount}", env=mount_env)
         if not self.is_mounted():
             raise IdeasError(f"gocryptfs reported success but {self.mount} is not mounted")
+
+    def _mount_environment(self) -> Dict[str, str]:
+        fuse_helper = resolve_executable(self.fusermount, "fusermount")
+        directories = [str(Path(fuse_helper).parent), "/usr/bin", "/bin"]
+        env = os.environ.copy()
+        env["PATH"] = os.pathsep.join(dict.fromkeys(directories))
+        return env
 
     def _unmount(self) -> None:
         if not self.is_mounted():

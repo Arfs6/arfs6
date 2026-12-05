@@ -99,6 +99,16 @@ configure a remote for you.
 - A working systemd user manager for automatic lease expiry; without one, the
   CLI warns you to run `ideas lock` manually
 
+On Linuxbrew, install the two programs with:
+
+```bash
+brew install gocryptfs whisper.cpp
+```
+
+The Whisper formula does not include speech models. Download the multilingual
+`small` model from the [upstream whisper.cpp model repository](https://huggingface.co/ggerganov/whisper.cpp/tree/main)
+and save it at the configured model path below.
+
 The default Whisper paths are
 `~/.local/opt/whisper.cpp/build/bin/whisper-cli` and
 `~/.local/share/whisper.cpp/ggml-small.bin`. Override them with
@@ -119,9 +129,11 @@ ideas lock
 `ideas init` creates the encrypted `vault/` directory, a small plaintext
 repository README, and a local Git repository. The passphrase is needed to
 initialize the vault; losing it means the encrypted notes cannot be recovered.
-To keep a private GitHub backup, create a private repository separately, add it
-as the `origin` remote in `~/repos/ideas`, then commit and push the ciphertext.
-The CLI never pushes anything automatically.
+The private GitHub repository `arfs6/ideas` exists. After initialization, add
+it as the `origin` remote with
+`git -C ~/repos/ideas remote add origin git@github.com:Arfs6/ideas.git`, then
+commit and push the ciphertext when you choose. The CLI never pushes anything
+automatically.
 
 While unlocked, files are plaintext under `~/ideas` and are readable by other
 processes running as the same user. The CLI starts a systemd user timer to

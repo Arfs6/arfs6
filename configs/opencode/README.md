@@ -16,7 +16,7 @@ for guided practice. This repository also defaults to `build`.
 - `commands/`: `/learn`, `/build`, `/implement`, `/plan`, `/audit`, `/debug`,
   `/review`, `/docs`, and `/ledger`.
 - `skills/`: short hand-written references and the vendored `playwright-cli`
-  skill.
+  and `worktrunk-workflows` skills.
 - `AGENTS.md`: global teaching, accessibility, review, debugging, permission,
   and completion rules.
 - `LEARNING.md`: learning ledger. It records demonstrated understanding.
@@ -129,6 +129,13 @@ its `references/` files. Check drift with:
 diff -r "$(npm root -g)/@playwright/cli/skills/playwright-cli" \
   configs/opencode/skills/playwright-cli
 ```
+
+`worktrunk-workflows` is vendored from `Sylearn/wtflow` at commit `856affa`,
+including its `references/`, probe script, Codex manifest, and MIT license. It
+teaches safe `wt` worktree creation, hooks, merging, and cleanup. Branch work
+uses an isolated worktree by default; `AGENTS.md` section 14 and
+`skills/git/SKILL.md` define the create, work, and cleanup loop. Force removals
+still require explicit approval.
 
 Keep the directory name; OpenCode derives the skill ID from the path.
 

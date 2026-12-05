@@ -168,6 +168,60 @@ class IdeasTests(unittest.TestCase):
         self.assertEqual(restored.summary, note.summary)
         self.assertEqual(restored.body, note.body)
 
+    def test_initialized_recognizes_current_gocryptfs_config_name(self):
+        (self.vault.cipher_dir / "gocryptfs.conf").write_text("{}", encoding="utf-8")
+
+        self.assertTrue(self.vault.initialized)
+
+    def test_default_fusermount_prefers_privileged_fuse3_helper(self):
+        privileged = SimpleNamespace(st_uid=0, st_mode=ideas.stat.S_ISUID | 0o755)
+        with mock.patch.object(ideas.os, "stat", return_value=privileged):
+            with mock.patch.object(ideas.os, "access", return_value=True):
+                self.assertEqual(ideas.default_fusermount(), "/usr/bin/fusermount3")
+
+    def test_default_fusermount_can_select_legacy_system_helper(self):
+        unprivileged = SimpleNamespace(st_uid=1000, st_mode=0o755)
+        privileged = SimpleNamespace(st_uid=0, st_mode=ideas.stat.S_ISUID | 0o755)
+        with mock.patch.object(
+            ideas.os, "stat", side_effect=[unprivileged, unprivileged, privileged]
+        ):
+            with mock.patch.object(ideas.os, "access", return_value=True):
+                self.assertEqual(ideas.default_fusermount(), "/usr/bin/fusermount")
+
+    def test_default_fusermount_falls_back_to_fuse3_on_path(self):
+        unprivileged = SimpleNamespace(st_uid=1000, st_mode=0o755)
+        with mock.patch.object(ideas.os, "stat", return_value=unprivileged):
+            with mock.patch.object(ideas.os, "access", return_value=True):
+                with mock.patch.object(
+                    ideas.shutil,
+                    "which",
+                    side_effect=lambda command: {
+                        "fusermount3": "/home/linuxbrew/.linuxbrew/bin/fusermount3",
+                        "fusermount": "/usr/bin/fusermount",
+                    }[command],
+                ):
+                    self.assertEqual(
+                        ideas.default_fusermount(),
+                        "/home/linuxbrew/.linuxbrew/bin/fusermount3",
+                    )
+
+    def test_mount_environment_excludes_later_homebrew_paths(self):
+        vault = ideas.Vault(
+            self.root / "repo",
+            self.root / "mount",
+            self.root / "state",
+            fusermount="/custom/fusermount3",
+        )
+        with mock.patch.object(
+            ideas, "resolve_executable", return_value="/custom/fusermount3"
+        ):
+            environment = vault._mount_environment()
+
+        self.assertEqual(
+            environment["PATH"].split(ideas.os.pathsep),
+            ["/custom", "/usr/bin", "/bin"],
+        )
+
     def test_inline_front_matter_list_preserves_quoted_commas(self):
         self.assertEqual(
             ideas.parse_scalar_list('["first, item", "second"]'),

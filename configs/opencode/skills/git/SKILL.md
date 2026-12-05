@@ -42,7 +42,10 @@ characters. Write the summary in the imperative mood.
 
 ## Branch creation workflow
 
-Whenever new work starts on a branch:
+Whenever new work starts on a branch, prefer an isolated Worktrunk worktree over
+switching the main checkout. The `worktrunk-workflows` skill covers config,
+hooks, and troubleshooting; this section covers the safe creation and cleanup
+loop.
 
 1. Fetch the remote first: `git fetch --all --prune`. Fetching refreshes
    remote-tracking refs such as `origin/main`; it does not update a checked-out
@@ -53,16 +56,27 @@ Whenever new work starts on a branch:
    `git pull --ff-only` on the base branch when it is safe and the repository
    tracks the intended remote. If `git pull` would merge unexpectedly, rebase,
    or require recovery, stop and explain the alternatives.
-4. Create the branch explicitly from the updated base, for example
-   `git switch -c <branch-name> origin/main` only after confirming
-   `origin/main` is the intended base.
-5. If the worktree is dirty, the local base is diverged, HEAD is detached, or
+4. If `wt` is available, create the branch and its worktree together, for
+   example
+   `wt switch --create <branch-name> --base origin/main --no-cd --format json`.
+   Run later commands against the reported worktree path with `git -C <path>`
+   or `wt -C <path>`, because a non-interactive shell does not stay in the new
+   directory.
+5. If `wt` is unavailable or fails, fall back to
+   `git switch -c <branch-name> origin/main` after confirming `origin/main` is
+   the intended base, and tell the user which method was used.
+6. When the branch is merged or no longer needed, make sure the target branch is
+   current, run `wt list`, then `wt remove <branch-name>`. Never use
+   `--force`/`-f` for a dirty worktree or `--force-delete`/`-D` for an unmerged
+   branch without explicit approval and a preview.
+7. If the worktree is dirty, the local base is diverged, HEAD is detached, or
    the remote/base is missing, do not guess. Inspect and ask before using
    commands that could overwrite work or rewrite history.
 
 This applies to every agent. Do not create a branch from stale local `HEAD`.
 Fetch first, then verify or update the intended local base branch, or create the
-branch explicitly from the freshly fetched remote-tracking ref.
+branch explicitly from the freshly fetched remote-tracking ref. Do not put a
+feature branch in the main checkout unless the user explicitly asks.
 
 ## Inspection workflow
 

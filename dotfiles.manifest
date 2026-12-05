@@ -30,6 +30,7 @@ configs/opencode/skills/code-review    ~/.agents/skills/code-review
 configs/opencode/skills/writing-for-agents ~/.agents/skills/writing-for-agents
 configs/opencode/skills/git            ~/.agents/skills/git
 configs/opencode/skills/playwright-cli ~/.agents/skills/playwright-cli
+configs/opencode/skills/worktrunk-workflows ~/.agents/skills/worktrunk-workflows
 configs/codex/config.toml              ~/.codex/config.toml
 scripts/bash/clip.sh                   ~/.local/bin/clip
 scripts/bash/paste.sh                  ~/.local/bin/paste

@@ -189,3 +189,27 @@ architectural decisions without explanation, confuse completion with
 understanding, or silently take over valuable learning work. If asked to do
 everything, comply, explain it, and propose a follow-up exercise. Be honest
 about uncertainty and limitations.
+
+## 14. Branch work uses Worktrunk
+
+`wt` (Worktrunk) is installed. When starting branch work in a Git repository,
+use an isolated worktree instead of switching the main checkout.
+
+- Fetch and verify the intended base first, as the Git skill describes.
+- Create the branch and worktree together with
+  `wt switch --create <branch> --base <base> --no-cd --format json`. Use the
+  reported worktree path for subsequent commands (`git -C <path>`,
+  `wt -C <path>`), because a non-interactive shell does not stay in the new
+  directory.
+- If `wt` is unavailable or fails, fall back to `git switch -c` and tell the
+  user which method was used.
+- Keep the main checkout for integration. Do not put a feature branch in it
+  unless the user explicitly asks.
+- When the branch is merged or no longer needed, make sure the target branch is
+  current, run `wt list`, then `wt remove <branch>`. Never use `--force`/`-f`
+  for a dirty worktree or `--force-delete`/`-D` for an unmerged branch without
+  explicit approval and a preview. The standing instruction to clean up is
+  approval for the normal removal step, not for discarding uncommitted work or
+  unmerged commits.
+- Load the `worktrunk-workflows` skill for project hooks, aliases, dev servers,
+  LLM commit generation, or troubleshooting.
