@@ -32,7 +32,7 @@ SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SAFE_SCALAR_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_. /-]*$")
 RESERVED_SCALARS = {"true", "false", "null", "yes", "no", "on", "off", "~"}
 
-POLISH_PROMPT = """Turn the attached spoken transcript into one concise idea note.
+POLISH_PROMPT = """Turn the provided spoken transcript into one concise, well-organized idea note.
 
 Return exactly one JSON object and nothing else, using this schema:
 {
@@ -46,7 +46,9 @@ Return exactly one JSON object and nothing else, using this schema:
 
 Rules:
 - Preserve the speaker's intent and uncertainty. Do not invent facts.
-- Write clear English. Organize the body with short paragraphs or bullets.
+- Organize everything: make the title specific, the summary concrete, and the
+  body easy to scan. Use short Markdown sections/headings or bullet lists when
+  they help; otherwise use short paragraphs. Group related points together.
 - status must be one of: seed, developing, ready, parked, done. Usually seed.
 - tags are lowercase and hyphenated, without a leading #.
 - depends_on is usually empty. Only include an existing idea slug when the
@@ -205,10 +207,12 @@ def run_capture(
     description: str,
     *,
     timeout: Optional[int] = None,
+    input_text: Optional[str] = None,
 ) -> subprocess.CompletedProcess:
     try:
         proc = subprocess.run(
             cmd,
+            input=input_text,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -439,8 +443,11 @@ class Config:
     whisper_bin: Path = dataclasses.field(default_factory=default_whisper_bin)
     whisper_model: Path = dataclasses.field(default_factory=default_whisper_model)
     opencode: str = "opencode"
+    codex: str = "codex"
     editor: str = ""
+    polisher_backend: str = "opencode"
     polisher_agent: str = "idea-polisher"
+    codex_model: str = ""
     polish_timeout: int = 300
 
     @classmethod
@@ -472,6 +479,9 @@ class Config:
             polish_timeout = int(os.environ.get("IDEAS_POLISH_TIMEOUT", "300"))
         except ValueError:
             raise IdeasError("invalid IDEAS_POLISH_TIMEOUT") from None
+        polisher_backend = os.environ.get("IDEAS_POLISHER_BACKEND", "opencode").strip().lower()
+        if polisher_backend not in {"opencode", "codex"}:
+            raise IdeasError("IDEAS_POLISHER_BACKEND must be 'opencode' or 'codex'")
         return cls(
             repo=repo,
             mount=mount,
@@ -482,8 +492,11 @@ class Config:
             whisper_bin=env_path("IDEAS_WHISPER_BIN", str(default_whisper_bin())),
             whisper_model=env_path("IDEAS_WHISPER_MODEL", str(default_whisper_model())),
             opencode=os.environ.get("IDEAS_OPENCODE", "opencode"),
+            codex=os.environ.get("IDEAS_CODEX", "codex"),
             editor=editor,
+            polisher_backend=polisher_backend,
             polisher_agent=os.environ.get("IDEAS_POLISHER_AGENT", "idea-polisher"),
+            codex_model=os.environ.get("IDEAS_CODEX_MODEL", ""),
             polish_timeout=polish_timeout,
         )
 
@@ -1077,12 +1090,20 @@ class CapturePipeline:
         whisper_bin: Optional[Path] = None,
         whisper_model: Optional[Path] = None,
         agent: Optional[str] = None,
+        backend: Optional[str] = None,
+        codex_bin: Optional[str] = None,
+        codex_model: Optional[str] = None,
     ) -> None:
         self.vault = vault
         self.config = config
         self.whisper_bin = Path(whisper_bin) if whisper_bin else config.whisper_bin
         self.whisper_model = Path(whisper_model) if whisper_model else config.whisper_model
         self.agent = agent or config.polisher_agent
+        self.backend = (backend or config.polisher_backend).strip().lower()
+        if self.backend not in {"opencode", "codex"}:
+            raise IdeasError("polisher backend must be 'opencode' or 'codex'")
+        self.codex_bin = codex_bin or config.codex
+        self.codex_model = codex_model if codex_model is not None else config.codex_model
         self.audio_deleted = False
 
     def convert(self, source: Path, destination: Path) -> None:
@@ -1158,6 +1179,13 @@ class CapturePipeline:
         return text, language
 
     def polish(self, transcript_path: Path) -> Dict[str, Any]:
+        if self.backend == "codex":
+            raw = self.polish_with_codex(transcript_path)
+        else:
+            raw = self.polish_with_opencode(transcript_path)
+        return self._parse_polished_note(raw)
+
+    def polish_with_opencode(self, transcript_path: Path) -> str:
         opencode = resolve_executable(self.config.opencode, "opencode")
         proc = run_capture(
             [
@@ -1172,7 +1200,7 @@ class CapturePipeline:
                 str(transcript_path),
                 POLISH_PROMPT,
             ],
-            "polishing the transcript",
+            "polishing the transcript with opencode",
             timeout=self.config.polish_timeout,
         )
         texts: List[str] = []
@@ -1194,25 +1222,67 @@ class CapturePipeline:
             text = part.get("text")
             if text:
                 texts.append(text)
-        raw = "\n".join(texts).strip()
-        if raw.startswith("```"):
-            raw = raw.split("\n", 1)[1] if "\n" in raw else ""
-            if raw.rstrip().endswith("```"):
-                raw = raw.rstrip()[:-3]
-        raw = raw.strip()
+        return "\n".join(texts).strip()
+
+    def polish_with_codex(self, transcript_path: Path) -> str:
+        codex = resolve_executable(self.codex_bin, "codex")
+        transcript = transcript_path.read_text(encoding="utf-8")
+        prompt = (
+            POLISH_PROMPT
+            + "\n\nTranscript:\n"
+            + transcript.strip()
+            + "\n"
+        )
+        output_path = transcript_path.with_name("codex-last-message.txt")
+        cmd = [
+            codex,
+            "exec",
+            "--ephemeral",
+            "--sandbox",
+            "read-only",
+            "--color",
+            "never",
+            "--skip-git-repo-check",
+            "--output-last-message",
+            str(output_path),
+            "-C",
+            str(transcript_path.parent),
+        ]
+        if self.codex_model:
+            cmd.extend(["--model", self.codex_model])
+        cmd.append("-")
+        proc = run_capture(
+            cmd,
+            "polishing the transcript with codex",
+            timeout=self.config.polish_timeout,
+            input_text=prompt,
+        )
+        if output_path.is_file():
+            content = output_path.read_text(encoding="utf-8").strip()
+            if content:
+                return content
+        return proc.stdout.strip()
+
+    def _parse_polished_note(self, raw: str) -> Dict[str, Any]:
+        value = raw.strip()
+        if value.startswith("```"):
+            value = value.split("\n", 1)[1] if "\n" in value else ""
+            if value.rstrip().endswith("```"):
+                value = value.rstrip()[:-3]
+        value = value.strip()
         parsed: Any = None
         try:
-            parsed = json.loads(raw)
+            parsed = json.loads(value)
         except ValueError:
-            start = raw.find("{")
-            end = raw.rfind("}")
+            start = value.find("{")
+            end = value.rfind("}")
             if start != -1 and end > start:
                 try:
-                    parsed = json.loads(raw[start : end + 1])
+                    parsed = json.loads(value[start : end + 1])
                 except ValueError:
                     parsed = None
         if not isinstance(parsed, dict):
-            detail = tail(raw)
+            detail = tail(value)
             suffix = f": {detail}" if detail else ""
             raise IdeasError(f"could not parse the polisher output as JSON{suffix}")
         title = parsed.get("title")
@@ -1625,6 +1695,7 @@ def command_capture(args: argparse.Namespace, config: Config, vault: Vault) -> i
         whisper_bin=Path(args.whisper_bin) if args.whisper_bin else None,
         whisper_model=Path(args.model) if args.model else None,
         agent=args.agent,
+        backend=args.polisher,
     )
     try:
         note = pipeline.run(
@@ -1736,9 +1807,14 @@ def build_parser() -> argparse.ArgumentParser:
     capture_parser.add_argument("--depends-on", action="append", default=[])
     capture_parser.add_argument("--keep-audio", action="store_true")
     capture_parser.add_argument("--no-polish", action="store_true")
+    capture_parser.add_argument(
+        "--polisher",
+        choices=["opencode", "codex"],
+        help="transcript polisher backend (default: opencode or IDEAS_POLISHER_BACKEND)",
+    )
     capture_parser.add_argument("--model", help="whisper.cpp model path")
     capture_parser.add_argument("--whisper-bin", help="whisper.cpp binary path")
-    capture_parser.add_argument("--agent", help="polishing agent name")
+    capture_parser.add_argument("--agent", help="OpenCode polishing agent name")
     capture_parser.set_defaults(func=command_capture)
 
     return parser
