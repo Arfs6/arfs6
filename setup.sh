@@ -56,7 +56,7 @@ esac
 require_command git
 require_command rsync
 
-for record_dir in "$HOME/.opencode/records" "$HOME/.local/share/opencode/records"; do
+for record_dir in "$HOME/.agents/records" "$HOME/.agents/records/archive"; do
   if [ "$dry_run" -eq 1 ]; then
     log "would create: $record_dir"
   elif [ ! -d "$record_dir" ]; then

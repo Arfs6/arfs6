@@ -16,9 +16,9 @@ or other permanent change.
 ## 1. Resolve the target
 
 - No `$ARGUMENTS`: derive the project name from the active working directory,
-  then list `.md` files under `~/.opencode/records/<project_name>/` whose first
-  heading is `# Record:`. If exactly one exists, use it; otherwise ask which
-  record to audit.
+  then list `.md` files under `~/.agents/records/<project_name>/` whose first
+  heading is `# Record:`. Do not include the `archive/` tree in this active
+  lookup. If exactly one exists, use it; otherwise ask which record to audit.
 - `$ARGUMENTS` is `.`, `repo`, or `--repo`: audit the whole repository at the
   current HEAD and working tree.
 - `$ARGUMENTS` starts with `commit ` or is a commit reference: strip the word
@@ -31,7 +31,8 @@ or other permanent change.
   through to record search.
 - `$ARGUMENTS` is a path to an existing `.md` file: use that record.
 - Otherwise treat `$ARGUMENTS` as a literal fixed-string search phrase:
-  discover `.md` files in both record roots, then run
+  discover `.md` files in both `~/.agents/records/<project>/` and
+  `~/.agents/records/archive/<project>/`, then run
   `grep -F -n -i -- '<phrase>' <files>` with the phrase in single quotes. Reject
   phrases containing a single quote or newline and ask for a simpler phrase.
   If discovery finds no files, say that no records exist and ask; never run
@@ -48,9 +49,9 @@ or other permanent change.
 
 - For a record target, append to that record.
 - For a whole-repository audit, create
-  `~/.opencode/records/<project_name>/repo-audit-<YYYY-MM-DD>.md`.
+  `~/.agents/records/<project_name>/repo-audit-<YYYY-MM-DD>.md`.
 - For a commit audit, create
-  `~/.opencode/records/<project_name>/commit-audit-<short-sha>.md`.
+  `~/.agents/records/<project_name>/commit-audit-<short-sha>.md`.
 
 For a new record, use `# Record: repository audit — <project>` or
 `# Record: commit <short-sha> — <subject>`, then `## Record header` with Source,

@@ -6,10 +6,7 @@ permissions:
     resource: "*"
     effect: allow
   - action: external_directory
-    resource: "~/.opencode/records/**"
-    effect: allow
-  - action: external_directory
-    resource: "~/.local/share/opencode/records/**"
+    resource: "~/.agents/records/**"
     effect: allow
   - action: subagent
     resource: "*"
@@ -62,8 +59,8 @@ explain material decisions afterward.
 
 ## Work records
 
-When work is tracked by a record under `~/.opencode/records/**` or its archive at
-`~/.local/share/opencode/records/**`:
+When work is tracked by a record under `~/.agents/records/<project>/**` or its
+archive under `~/.agents/records/archive/<project>/**`:
 
 - Keep the `Status` field in `## Record header` current as work moves through
   execution, audit, blocked, or complete.

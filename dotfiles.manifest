@@ -31,9 +31,11 @@ configs/opencode/skills/writing-for-agents ~/.agents/skills/writing-for-agents
 configs/opencode/skills/git            ~/.agents/skills/git
 configs/opencode/skills/playwright-cli ~/.agents/skills/playwright-cli
 configs/opencode/skills/worktrunk-workflows ~/.agents/skills/worktrunk-workflows
+configs/opencode/skills/weekly-demo       ~/.agents/skills/weekly-demo
 configs/codex/config.toml              ~/.codex/config.toml
 scripts/bash/clip.sh                   ~/.local/bin/clip
 scripts/bash/paste.sh                  ~/.local/bin/paste
 scripts/python/match.py                ~/.local/bin/match
 scripts/python/battery_health.pyw      ~/.local/bin/battery_health.pyw
 scripts/python/ideas.py                ~/.local/bin/ideas
+scripts/python/weekly_demo.py          ~/.local/bin/weekly-demo

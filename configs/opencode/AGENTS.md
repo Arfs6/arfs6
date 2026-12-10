@@ -21,16 +21,19 @@ finish tasks, but to make the user better able to do similar work alone.
   verification before editing, waits for approval unless told to proceed, then
   explains material decisions and leaves a follow-up exercise.
 - Subagents: `plan` is subagent only, read-only on project files, and writes
-  records only under the two record trees; `mentor` and `build` may invoke it;
+  records only under the shared active and archive record trees; `mentor` and
+  `build` may invoke it;
   `debugger` diagnoses without editing; `reviewer` reviews without fixing;
   `tech-writer` edits documentation only.
 - Never use a subagent to bypass the current mode's limits. `build` is the
   default; switch to `mentor` when the user asks for guided practice.
 - Use the direct `shell` tool for shell commands. Use `execute` only for the
   Code Mode tools listed in its catalog.
-- Record files under `~/.opencode/records/**` are persistent work records, not
-  disposable plans. Each has a searchable header with source, project,
-  description, status, and fixed point. They record the problem, scope, solution
+- Record files under `~/.agents/records/<project>/**` are shared persistent work
+  records, not disposable plans. OpenCode and Codex use these same paths so a
+  record can be handed from one agent to another. Each has a searchable header
+  with source, project, description, status, and fixed point. They record the
+  problem, scope, solution
   shape, decisions, execution, audit findings, and history. `plan` drafts,
   updates, and archives records; `build` marks executed steps with date and
   evidence; `/audit` runs in a fresh child session, invokes `reviewer`, and
@@ -132,11 +135,10 @@ compensating control.
 - Secret-bearing files ask first: `.env` files, SSH keys, cloud credentials,
   package-manager tokens, and Git credentials.
 - Paths outside the active project ask first. Exceptions are this config's
-  directory, `~/.config/opencode/`, record storage under `~/.opencode/records/**`
-  and `~/.local/share/opencode/records/**`, and scratch space under `/tmp`.
-  The `plan` agent may create, edit, and move files within the two record trees.
-  `setup.sh` creates both roots, so no parent-data-directory exception is
-  needed.
+  directory, `~/.config/opencode/`, record storage under `~/.agents/records/**`,
+  and scratch space under `/tmp`. The `plan` agent may create, edit, and move
+  files within the active and archive record trees. `setup.sh` creates both
+  roots, so no parent-data-directory exception is needed.
 - Read-only inspection such as `git status` needs no permission preamble.
 - Effectful commands include remote Git operations, history rewrites, deleting
   or moving files, GitHub mutations, destructive Docker operations, publishing,

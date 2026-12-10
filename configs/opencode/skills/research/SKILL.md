@@ -33,7 +33,7 @@ findings with inline source links, then open questions. In `mentor`, coach the
 user through that structure and let them write the file; do not edit project
 files yourself.
 
-Keep central work records in `~/.opencode/records`; this file is the research
+Keep central work records in `~/.agents/records`; this file is the research
 result, not a record. In `build`, link it from an active record when the
 research supports current work. In `mentor`, ask the user to add the link or
 offer a `build` pass.

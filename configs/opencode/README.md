@@ -16,18 +16,20 @@ for guided practice. This repository also defaults to `build`.
 - `commands/`: `/learn`, `/build`, `/implement`, `/plan`, `/audit`, `/debug`,
   `/review`, `/docs`, and `/ledger`.
 - `skills/`: short hand-written references and the vendored `playwright-cli`
-  and `worktrunk-workflows` skills.
+  and `worktrunk-workflows` skills, including the OpenCode driver for the
+  weekly-demo CLI.
 - `AGENTS.md`: global teaching, accessibility, review, debugging, permission,
   and completion rules.
 - `LEARNING.md`: learning ledger. It records demonstrated understanding.
 
 Record files are persistent work records, stored centrally under
-`~/.opencode/records/<project_name>/<title>.md`. Each begins with a searchable
+`~/.agents/records/<project_name>/<title>.md`. Each begins with a searchable
 header containing source, project, description, status, and fixed point. Records
 then capture the issue, scope, solution shape, decisions, execution checkboxes,
 audit findings, and history. Audit records are a shorter variant: header, issue,
-scope, findings, and history. The `plan` agent creates, updates, and archives
-records there and in `~/.local/share/opencode/records/<project_name>/<title>.md`;
+scope, findings, and history. Codex and OpenCode use these same records, so work
+can resume in either agent. The `plan` agent creates, updates, and archives
+records there and in `~/.agents/records/archive/<project_name>/<title>.md`;
 `build` marks executed steps with a date and evidence. `/audit` runs in a fresh
 child session, invokes `reviewer`, and can audit a record found by title,
 source, or description, the whole repository, or a commit. Repository and
@@ -51,8 +53,8 @@ repository does not keep work records.
 ### Subagents
 
 - `plan`: read-only on project files; writes and archives persistent work
-  records only under the two record trees; subagent only, callable by both
-  primary agents.
+  records only under the shared active and archive record trees; subagent only,
+  callable by both primary agents.
 - `debugger`: evidence-based diagnosis without editing.
 - `reviewer`: read-only review with severity labels and verification evidence.
 - `tech-writer`: documentation-only edits; never `LEARNING.md`, agent, command,
@@ -114,8 +116,9 @@ compact, `<leader>e` editor, `escape` interrupt, `ctrl+g`/`home` first message,
 ## Skills
 
 Hand-written skills cover Git, Python, Go, Lua, JavaScript, Zig, HTML, CSS,
-Marp, and Playwright CLI. The Git skill also covers PR bodies and read-first
-`gh` usage. Six adapted skills add plain-language re-pitches (`wait-what`),
+Marp, Playwright CLI, and the weekly internship demo workflow. The Git skill
+also covers PR bodies and read-first `gh` usage. Six adapted skills add
+plain-language re-pitches (`wait-what`),
 two-axis review (`code-review`), help writing agent docs
 (`writing-for-agents`), primary-source research (`research`), red-green test
 discipline (`tdd`), and decision interviews (`grilling`). They are loaded on
@@ -145,8 +148,8 @@ Keep the directory name; OpenCode derives the skill ID from the path.
 wins: broad defaults first, narrow exceptions later. Routine work is allowed;
 effectful work asks; diffs are reviewed afterward.
 
-- Outside-project paths ask first except `~/.config/opencode/*`, record storage,
-  and `/tmp/*`.
+- Outside-project paths ask first except `~/.config/opencode/*`,
+  `~/.agents/records/**`, and `/tmp/*`.
 - Reads are allowed except secret-bearing files, which ask.
 - Shell commands are allowed until an effectful prefix asks: destructive file
   operations, Git history rewrites and remote operations, GitHub and Docker

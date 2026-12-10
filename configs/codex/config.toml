@@ -1,5 +1,8 @@
 # Codex-specific settings that have a direct OpenCode counterpart.
 
+# Shared agent instructions, including the cross-agent work-record workflow,
+# are installed from configs/opencode/AGENTS.md as ~/.codex/AGENTS.md.
+
 [mcp_servers.playwright]
 command = "npx"
 args = ["-y", "@playwright/mcp@latest", "--browser", "chromium"]

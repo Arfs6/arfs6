@@ -82,6 +82,26 @@ line instead.
 `setup.sh` also installs `~/.local/bin/arfs6-sync`, so `arfs6-sync` works from
 any directory.
 
+## Weekly internship demo
+
+The `weekly-demo` CLI starts a manual Upstat activity review and saves a draft
+under `~/videos/cuelabs-weekly-demo/`. It uses the authenticated
+GitHub CLI account, defaults to `cuesoftinc/upstat`, and accepts extra work notes
+inline or from a file:
+
+```bash
+weekly-demo status
+weekly-demo run
+weekly-demo run --since 2026-12-01T08:30:00+01:00 --notes-file ~/notes/week.md
+weekly-demo resume 20261209T153000Z-a1b2c3 --exclude-id 123456789
+```
+
+Install the CLI and its OpenCode skill with `./setup.sh --no-timer`. The initial
+version collects recent repository events and prepares a draft; it does not yet
+render a video or advance the checkpoint. GitHub limits the events feed's
+lookback, so the draft reports when activity coverage may be incomplete. Piper
+is already set up separately under `~/proj` for the later narration step.
+
 ## Encrypted idea notes
 
 The `ideas` command stores note files in a `gocryptfs` encrypted directory in
@@ -94,8 +114,9 @@ configure a remote for you.
 - `gocryptfs` for encrypted storage and FUSE mounting
 - `ffmpeg` for converting phone/PC recordings to the transcription format
 - A CPU build of `whisper.cpp` and its multilingual `ggml-small.bin` model
-- `opencode` for transcript polishing (optional; raw transcription is used if
+- `opencode` for transcript polishing (default; raw transcription is used if
   polishing fails or `--no-polish` is passed)
+- `codex` for an optional alternative polisher selected with `--polisher codex`
 - A working systemd user manager for automatic lease expiry; without one, the
   CLI warns you to run `ideas lock` manually
 
@@ -161,9 +182,19 @@ undetected language stops capture and keeps the original audio. On success it
 mounts briefly to save the note and transcript, deletes the original audio
 unless `--keep-audio` was supplied, then locks the vault again. Deletion is a
 normal filesystem unlink, not guaranteed secure erasure on SSDs or backed-up
-filesystems. The transcript is passed to the configured OpenCode model for
-polishing before the vault is mounted; that step sends the transcript to the
-selected model provider. Use `--no-polish` if you want to avoid that transfer.
+filesystems. The transcript is passed to OpenCode for polishing before the vault
+is mounted; that step sends the transcript to the selected model provider. Use
+`--polisher codex` (or `IDEAS_POLISHER_BACKEND=codex`) to polish with Codex
+instead, or `--no-polish` to avoid that transfer entirely. OpenCode remains the
+default unless you set `IDEAS_POLISHER_BACKEND`.
+
+Codex runs non-interactively in a read-only sandbox and does not persist a
+session, but it can still use your local Codex configuration. Treat that as a
+broader trust boundary than the dedicated OpenCode `idea-polisher` agent. The
+OpenCode agent can be selected with `--agent`/`IDEAS_POLISHER_AGENT`; the Codex
+model can be selected with `IDEAS_CODEX_MODEL`; binaries can be overridden with
+`IDEAS_OPENCODE`/`IDEAS_CODEX`; and polish timeout with `IDEAS_POLISH_TIMEOUT`
+(seconds).
 
 Useful commands:
 
@@ -174,6 +205,7 @@ ideas list --tag product      Filter by tag
 ideas edit <slug>             Open a note in $IDEAS_EDITOR, $VISUAL, or $EDITOR
 ideas deps add <slug> <slug>  Add a dependency (cycles are rejected)
 ideas capture <audio>         Transcribe and polish an audio file
+ideas capture <audio> --polisher codex  Polish with Codex (OpenCode is default)
 ```
 
 The vault and lease locations can be changed with `IDEAS_REPO`, `IDEAS_MOUNT`,

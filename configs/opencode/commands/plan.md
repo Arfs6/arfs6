@@ -9,7 +9,7 @@ Create or update a work record for:
 $ARGUMENTS
 
 Inspect the repository first. Always write the record to
-`~/.opencode/records/<project_name>/<title>.md`. Treat it as a persistent
+`~/.agents/records/<project_name>/<title>.md`. Treat it as a persistent
 record, not a disposable plan.
 
 Use this order:
@@ -46,6 +46,6 @@ Make the last step "Archive or refresh the record". A record is stale when all
 steps and audit findings are complete, or when the user says the work is no
 longer active, superseded, or abandoned. For a stale record, update the header
 status and move it to
-`~/.local/share/opencode/records/<project_name>/<title>.md`, then add a dated
+`~/.agents/records/archive/<project_name>/<title>.md`, then add a dated
 `## History` entry with the reason and archive path. Otherwise keep it at the
 active path.

@@ -4,25 +4,16 @@ mode: subagent
 steps: 16
 permissions:
   - action: read
-    resource: "~/.opencode/records/**"
+    resource: "~/.agents/records/**"
     effect: allow
   - action: read
-    resource: "~/.local/share/opencode/records/**"
-    effect: allow
-  - action: external_directory
-    resource: "~/.opencode/records/*"
-    effect: allow
-  - action: external_directory
-    resource: "~/.local/share/opencode/records/*"
+    resource: "~/.agents/records/*"
     effect: allow
   - action: edit
     resource: "*"
     effect: deny
   - action: edit
-    resource: "~/.opencode/records/**"
-    effect: allow
-  - action: edit
-    resource: "~/.local/share/opencode/records/**"
+    resource: "~/.agents/records/**"
     effect: allow
   - action: edit
     resource: "~/.opencode/plan/**"
@@ -31,22 +22,22 @@ permissions:
     resource: "*"
     effect: deny
   - action: shell
-    resource: "mkdir -p ~/.opencode/records"
+    resource: "mkdir -p ~/.agents/records"
     effect: allow
   - action: shell
-    resource: "mkdir -p ~/.opencode/records/*"
+    resource: "mkdir -p ~/.agents/records/*"
     effect: allow
   - action: shell
-    resource: "mkdir -p ~/.local/share/opencode/records"
+    resource: "mkdir -p ~/.agents/records/archive"
     effect: allow
   - action: shell
-    resource: "mkdir -p ~/.local/share/opencode/records/*"
+    resource: "mkdir -p ~/.agents/records/archive/*"
     effect: allow
   - action: shell
-    resource: "mv ~/.opencode/records/* ~/.local/share/opencode/records/*"
+    resource: "mv ~/.agents/records/* ~/.agents/records/archive/*"
     effect: allow
   - action: shell
-    resource: "mv ~/.local/share/opencode/records/* ~/.opencode/records/*"
+    resource: "mv ~/.agents/records/archive/* ~/.agents/records/*"
     effect: allow
   - action: shell
     resource: "*..*"
@@ -63,7 +54,7 @@ understand the work and decide what to do before changes are made.
 
 ## Work-record files
 
-Always write the record to `~/.opencode/records/<project_name>/<title>.md` using
+Always write the record to `~/.agents/records/<project_name>/<title>.md` using
 the active project name and a slug title. This is the only active record
 location; do not use the obsolete `~/.opencode/plans/` path or write records in
 the repository. Keep the project-name hierarchy.
@@ -123,7 +114,7 @@ was decided, what was done, what was found later, and what remains.
     all steps and audit findings are complete, or when the user says the work is
     no longer active, superseded, or abandoned. For a stale record, update the
     header status and move it to
-    `~/.local/share/opencode/records/<project_name>/<title>.md`. Add a dated
+   `~/.agents/records/archive/<project_name>/<title>.md`. Add a dated
     `## History` entry with the reason and archive path. If work remains, leave
     the record active and update it. You may move a record back to the active
     path when work resumes.
@@ -134,8 +125,8 @@ audit findings, and history. Append new information instead of rewriting it.
 Ask one focused question if a requirement is unclear. Return a record executable
 without guessing.
 
-Use `~/.opencode/records` and `~/.local/share/opencode/records` only for work
-records. You may create their directories, edit record files, and move files
-between them. Do not use other paths under `~/.local/share/opencode`, run
+Use `~/.agents/records` and `~/.agents/records/archive` only for work records.
+You may create their directories, edit record files, and move files between
+them. Do not use other paths under `~/.agents`, run
 destructive commands, or invoke subagents. If asked to implement, say that
 `build` should do it; do not implement or edit project files.

@@ -254,6 +254,104 @@ class IdeasTests(unittest.TestCase):
 
         self.assertEqual(result, response)
 
+    def test_default_polisher_backend_is_opencode(self):
+        pipeline = ideas.CapturePipeline(self.vault, self.config)
+
+        self.assertEqual(pipeline.backend, "opencode")
+        self.assertEqual(pipeline.codex_bin, "codex")
+        self.assertIn("Organize everything", ideas.POLISH_PROMPT)
+
+    def test_capture_parser_defaults_to_opencode_backend(self):
+        args = ideas.build_parser().parse_args(["capture", "clip.m4a"])
+
+        self.assertIsNone(args.polisher)
+        with mock.patch.dict(ideas.os.environ, {}, clear=False):
+            ideas.os.environ.pop("IDEAS_POLISHER_BACKEND", None)
+            self.assertEqual(ideas.Config.from_args(args).polisher_backend, "opencode")
+
+        args = ideas.build_parser().parse_args(
+            ["capture", "clip.m4a", "--polisher", "codex"]
+        )
+        self.assertEqual(args.polisher, "codex")
+
+    def test_polish_timeout_must_be_positive(self):
+        args = ideas.build_parser().parse_args(["status"])
+        with mock.patch.dict(ideas.os.environ, {"IDEAS_POLISH_TIMEOUT": "0"}, clear=False):
+            with self.assertRaisesRegex(ideas.IdeasError, "IDEAS_POLISH_TIMEOUT"):
+                ideas.Config.from_args(args)
+
+    def test_codex_polisher_passes_prompt_and_reads_last_message(self):
+        response = {
+            "title": "Organized idea",
+            "summary": "A short summary.",
+            "status": "seed",
+            "tags": ["ideas"],
+            "depends_on": [],
+            "body": "## Key point\n\n- First detail",
+        }
+        transcript = self.root / "transcript.txt"
+        transcript.write_text("A useful idea.", encoding="utf-8")
+        output = self.root / "codex-last-message.txt"
+        seen = {}
+
+        def fake_run(cmd, description, *, timeout=None, input_text=None):
+            seen["cmd"] = cmd
+            seen["input"] = input_text
+            seen["timeout"] = timeout
+            output.write_text(ideas.json.dumps(response), encoding="utf-8")
+            return ideas.subprocess.CompletedProcess(cmd, 0, "", "")
+
+        pipeline = ideas.CapturePipeline(
+            self.vault, self.config, backend="codex", codex_bin="/fake/codex"
+        )
+        with mock.patch.object(ideas, "resolve_executable", return_value="/fake/codex"):
+            with mock.patch.object(ideas, "run_capture", side_effect=fake_run):
+                result = pipeline.polish(transcript)
+
+        self.assertEqual(result, response)
+        self.assertEqual(seen["cmd"][:3], ["/fake/codex", "exec", "--ephemeral"])
+        self.assertIn("--sandbox", seen["cmd"])
+        self.assertEqual(seen["cmd"][seen["cmd"].index("--sandbox") + 1], "read-only")
+        self.assertIn("--skip-git-repo-check", seen["cmd"])
+        self.assertIn("-C", seen["cmd"])
+        self.assertEqual(seen["cmd"][seen["cmd"].index("-C") + 1], str(transcript.parent))
+        self.assertEqual(seen["cmd"][-1], "-")
+        self.assertIn("--output-last-message", seen["cmd"])
+        self.assertEqual(
+            seen["cmd"][seen["cmd"].index("--output-last-message") + 1],
+            str(output),
+        )
+        self.assertIn("A useful idea.", seen["input"])
+        self.assertIn("Organize everything", seen["input"])
+        self.assertIn("<transcript>", seen["input"])
+        self.assertEqual(seen["timeout"], self.config.polish_timeout)
+
+    def test_codex_polisher_uses_stdout_when_last_message_file_is_empty(self):
+        response = {
+            "title": "From stdout",
+            "summary": "Summary",
+            "status": "seed",
+            "tags": [],
+            "depends_on": [],
+            "body": "Body",
+        }
+        transcript = self.root / "transcript.txt"
+        transcript.write_text("A useful idea.", encoding="utf-8")
+        output = self.root / "codex-last-message.txt"
+        output.write_text("", encoding="utf-8")
+        process = ideas.subprocess.CompletedProcess(
+            [], 0, ideas.json.dumps(response), ""
+        )
+        pipeline = ideas.CapturePipeline(
+            self.vault, self.config, backend="codex", codex_bin="/fake/codex"
+        )
+
+        with mock.patch.object(ideas, "resolve_executable", return_value="/fake/codex"):
+            with mock.patch.object(ideas, "run_capture", return_value=process):
+                result = pipeline.polish(transcript)
+
+        self.assertEqual(result, response)
+
     def test_dependency_tree_and_cycle_rejection(self):
         base = self.vault.create_note(title="Base idea", body="Base")
         next_note = self.vault.create_note(title="Next idea", body="Next")
