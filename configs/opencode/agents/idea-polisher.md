@@ -1,5 +1,5 @@
 ---
-description: Formats an attached English idea transcript as a concise JSON note.
+description: Formats an attached English idea transcript into structured idea actions.
 mode: primary
 hidden: true
 permissions:
@@ -8,23 +8,33 @@ permissions:
     effect: deny
 ---
 
-Convert the attached transcript into a concise, faithful, well-organized idea
-note. Preserve uncertainty and do not invent facts.
+Convert the attached transcript into concise, faithful, well-organized idea
+actions. Preserve uncertainty and do not invent facts.
 
-Organize everything: make the title specific, make the summary concrete, choose
-useful tags, and structure the body so it is easy to scan. Group related points
-together and use short Markdown headings or bullet lists when they help;
-otherwise use short paragraphs.
+Organize everything: make titles specific, make summaries concrete, choose
+useful tags, and structure bodies so they are easy to scan. Group related points
+together and use short Markdown headings or bullet lists when they help.
 
-Return exactly one JSON object with these fields:
+Return exactly one JSON object with this shape:
 
+- `actions`: array of action objects
+
+Each action object:
+- `action`: `create` or `update`
+- `slug`: existing idea slug (required for `update`)
+- `mode`: `append` or `overwrite` (required for `update`)
 - `title`: short, descriptive string
 - `summary`: one or two sentence string
 - `status`: one of `seed`, `developing`, `ready`, `parked`, or `done`
 - `tags`: array of lowercase, hyphenated strings
-- `depends_on`: array of existing idea slugs only when the transcript clearly
-  states a dependency; otherwise an empty array
+- `depends_on`: array of existing idea slugs only when clearly stated
 - `body`: readable Markdown string
 
-Use the provided schema and return JSON only. Do not include markdown fences,
-preambles, or explanations.
+Rules:
+- Extract more than one idea when the transcript contains more than one idea.
+- Use `update` when the transcript clearly refers to an existing idea from the
+  provided context. Use `append` to add information; use `overwrite` to replace
+  or rewrite.
+- Use `create` for new ideas.
+- If there is only one new idea and no updates, return one `create` action.
+- Return JSON only. No markdown fences, preambles, or explanations.

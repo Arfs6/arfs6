@@ -59,20 +59,25 @@ class FakeCapture(ideas.CapturePipeline):
             raise AssertionError("vault was mounted during transcription")
         return self.text, self.language
 
-    def polish(self, transcript_path):
-        if self.vault.write_access_active:
-            raise AssertionError("vault was mounted during transcript polishing")
+    def polish_plan(self, transcript_path, *, existing=None):
         if isinstance(self.result, Exception):
             raise self.result
         if self.result is None:
             return {
-                "title": "Polished idea",
-                "summary": "A short summary.",
-                "status": "developing",
-                "tags": ["test tag"],
-                "depends_on": [],
-                "body": "A clearer explanation.",
+                "actions": [
+                    {
+                        "action": "create",
+                        "title": "Polished idea",
+                        "summary": "A short summary.",
+                        "status": "developing",
+                        "tags": ["test tag"],
+                        "depends_on": [],
+                        "body": "A clearer explanation.",
+                    }
+                ]
             }
+        if isinstance(self.result, dict):
+            return self.result
         return self.result
 
 
@@ -230,12 +235,17 @@ class IdeasTests(unittest.TestCase):
 
     def test_polisher_ignores_non_object_json_events(self):
         response = {
-            "title": "Polished",
-            "summary": "Summary",
-            "status": "seed",
-            "tags": [],
-            "depends_on": [],
-            "body": "Body",
+            "actions": [
+                {
+                    "action": "create",
+                    "title": "Polished",
+                    "summary": "Summary",
+                    "status": "seed",
+                    "tags": [],
+                    "depends_on": [],
+                    "body": "Body",
+                }
+            ]
         }
         events = "\n".join(
             [
@@ -250,9 +260,10 @@ class IdeasTests(unittest.TestCase):
 
         with mock.patch.object(ideas, "resolve_executable", return_value="/fake/opencode"):
             with mock.patch.object(ideas, "run_capture", return_value=process):
-                result = pipeline.polish(self.root / "transcript.txt")
+                result = pipeline.polish_plan(self.root / "transcript.txt")
 
-        self.assertEqual(result, response)
+        self.assertEqual(result["actions"][0]["title"], "Polished")
+        self.assertEqual(result["actions"][0]["body"], "Body")
 
     def test_default_polisher_backend_is_opencode(self):
         pipeline = ideas.CapturePipeline(self.vault, self.config)
@@ -282,12 +293,17 @@ class IdeasTests(unittest.TestCase):
 
     def test_codex_polisher_passes_prompt_and_reads_last_message(self):
         response = {
-            "title": "Organized idea",
-            "summary": "A short summary.",
-            "status": "seed",
-            "tags": ["ideas"],
-            "depends_on": [],
-            "body": "## Key point\n\n- First detail",
+            "actions": [
+                {
+                    "action": "create",
+                    "title": "Organized idea",
+                    "summary": "A short summary.",
+                    "status": "seed",
+                    "tags": ["ideas"],
+                    "depends_on": [],
+                    "body": "## Key point\n\n- First detail",
+                }
+            ]
         }
         transcript = self.root / "transcript.txt"
         transcript.write_text("A useful idea.", encoding="utf-8")
@@ -306,9 +322,9 @@ class IdeasTests(unittest.TestCase):
         )
         with mock.patch.object(ideas, "resolve_executable", return_value="/fake/codex"):
             with mock.patch.object(ideas, "run_capture", side_effect=fake_run):
-                result = pipeline.polish(transcript)
+                result = pipeline.polish_plan(transcript)
 
-        self.assertEqual(result, response)
+        self.assertEqual(result["actions"][0]["title"], "Organized idea")
         self.assertEqual(seen["cmd"][:3], ["/fake/codex", "exec", "--ephemeral"])
         self.assertIn("--sandbox", seen["cmd"])
         self.assertEqual(seen["cmd"][seen["cmd"].index("--sandbox") + 1], "read-only")
@@ -328,12 +344,17 @@ class IdeasTests(unittest.TestCase):
 
     def test_codex_polisher_uses_stdout_when_last_message_file_is_empty(self):
         response = {
-            "title": "From stdout",
-            "summary": "Summary",
-            "status": "seed",
-            "tags": [],
-            "depends_on": [],
-            "body": "Body",
+            "actions": [
+                {
+                    "action": "create",
+                    "title": "From stdout",
+                    "summary": "Summary",
+                    "status": "seed",
+                    "tags": [],
+                    "depends_on": [],
+                    "body": "Body",
+                }
+            ]
         }
         transcript = self.root / "transcript.txt"
         transcript.write_text("A useful idea.", encoding="utf-8")
@@ -348,9 +369,9 @@ class IdeasTests(unittest.TestCase):
 
         with mock.patch.object(ideas, "resolve_executable", return_value="/fake/codex"):
             with mock.patch.object(ideas, "run_capture", return_value=process):
-                result = pipeline.polish(transcript)
+                result = pipeline.polish_plan(transcript)
 
-        self.assertEqual(result, response)
+        self.assertEqual(result["actions"][0]["title"], "From stdout")
 
     def test_dependency_tree_and_cycle_rejection(self):
         base = self.vault.create_note(title="Base idea", body="Base")
@@ -369,9 +390,10 @@ class IdeasTests(unittest.TestCase):
         audio.write_bytes(b"audio")
         pipeline = FakeCapture(self.vault, self.config)
 
-        note = pipeline.run(audio)
+        notes = pipeline.run(audio, assume_yes=True, sync=False)
 
-        self.assertEqual(self.vault.lock_calls, 2)
+        self.assertEqual(len(notes), 1)
+        note = notes[0]
         self.assertEqual(note.title, "Polished idea")
         self.assertEqual(note.tags, ["test-tag"])
         self.assertEqual(note.body, "A clearer explanation.\n")
@@ -385,7 +407,7 @@ class IdeasTests(unittest.TestCase):
         pipeline = FakeCapture(self.vault, self.config, language="fr")
 
         with self.assertRaisesRegex(ideas.LanguageError, "not English"):
-            pipeline.run(audio)
+            pipeline.run(audio, assume_yes=True, sync=False)
 
         self.assertTrue(audio.exists())
         self.assertEqual(self.vault.all_notes(), {})
@@ -396,7 +418,7 @@ class IdeasTests(unittest.TestCase):
         pipeline = FakeCapture(self.vault, self.config, language="")
 
         with self.assertRaisesRegex(ideas.LanguageError, "could not detect"):
-            pipeline.run(audio)
+            pipeline.run(audio, assume_yes=True, sync=False)
 
         self.assertTrue(audio.exists())
         self.assertEqual(self.vault.all_notes(), {})
@@ -411,7 +433,8 @@ class IdeasTests(unittest.TestCase):
             result=ideas.IdeasError("offline"),
         )
 
-        note = pipeline.run(audio, polish=True)
+        notes = pipeline.run(audio, polish=True, assume_yes=True, sync=False)
+        note = notes[0]
 
         self.assertEqual(note.title, "Raw Thought")
         self.assertEqual(note.body, "A raw thought without a polished title.\n")
@@ -424,18 +447,19 @@ class IdeasTests(unittest.TestCase):
         vault = FailedDeleteVault(self.root / "failed-delete")
         pipeline = FakeCapture(vault, self.config)
 
-        pipeline.run(audio)
+        pipeline.run(audio, assume_yes=True, sync=False)
 
         self.assertTrue(audio.exists())
         self.assertFalse(pipeline.audio_deleted)
 
     def test_capture_cli_reports_audio_unlink_failure_truthfully(self):
         note = ideas.Note(title="Done", slug="done")
-        pipeline = SimpleNamespace(run=lambda *args, **kwargs: note, audio_deleted=False)
+        pipeline = SimpleNamespace(run=lambda *args, **kwargs: [note], audio_deleted=False)
         args = SimpleNamespace(
             whisper_bin=None,
             model=None,
             agent=None,
+            polisher=None,
             audio="still-here.wav",
             title=None,
             status=None,
@@ -443,6 +467,7 @@ class IdeasTests(unittest.TestCase):
             depends_on=[],
             keep_audio=False,
             no_polish=False,
+            yes=True,
         )
         output = io.StringIO()
         error = io.StringIO()
@@ -511,6 +536,217 @@ class IdeasTests(unittest.TestCase):
             self.assertEqual(vault.mount_mode(), "rw")
 
         self.assertTrue(vault.reopened)
+
+    def test_resolve_slug_supports_prefix_and_subsequence(self):
+        base = self.vault.create_note(title="Audio interface", body="Body")
+        notes = self.vault.all_notes()
+        self.assertEqual(ideas.resolve_slug(base.slug, notes), base.slug)
+        self.assertEqual(ideas.resolve_slug("audio", notes), base.slug)
+        self.assertEqual(ideas.resolve_slug("audint", notes), base.slug)
+        with self.assertRaisesRegex(ideas.IdeasError, "ambiguous slug"):
+            self.vault.create_note(title="Audio internal", body="Body")
+            ideas.resolve_slug("audin", self.vault.all_notes())
+
+    def test_list_default_is_concise_and_long_shows_tags(self):
+        self.vault.create_note(title="Tagged idea", body="Body", tags=["audio", "ux"])
+        args = ideas.build_parser().parse_args(["list"])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            ideas.command_list(args, self.config, self.vault)
+        line = output.getvalue().strip()
+        self.assertIn("tagged-idea", line)
+        self.assertNotIn("#audio", line)
+        args = ideas.build_parser().parse_args(["list", "--long"])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            ideas.command_list(args, self.config, self.vault)
+        self.assertIn("#audio", output.getvalue())
+
+    def test_capture_overwrite_replaces_tags_and_status(self):
+        existing = self.vault.create_note(title="Audio interface", body="Old body", status="ready", tags=["old"])
+        audio = self.root / "voice.wav"
+        audio.write_bytes(b"audio")
+        pipeline = FakeCapture(
+            self.vault,
+            self.config,
+            result={
+                "actions": [
+                    {
+                        "action": "update",
+                        "slug": "audint",
+                        "mode": "overwrite",
+                        "title": "Audio interface",
+                        "summary": "New summary.",
+                        "status": "developing",
+                        "tags": ["recording"],
+                        "depends_on": [],
+                        "body": "New body.",
+                    }
+                ]
+            },
+        )
+        notes = pipeline.run(audio, assume_yes=True, sync=False)
+        updated = self.vault.get_note(existing.slug)
+        self.assertEqual(updated.status, "developing")
+        self.assertEqual(updated.tags, ["recording"])
+        self.assertEqual(updated.summary, "New summary.")
+        self.assertEqual(updated.body, "New body.\n")
+
+    def test_sync_repo_commits_generic_message(self):
+        self.vault.repo.mkdir(parents=True, exist_ok=True)
+        (self.vault.repo / ".git").mkdir()
+        (self.vault.repo / "vault").mkdir(parents=True, exist_ok=True)
+        (self.vault.repo / "vault" / "note.txt").write_text("data")
+        calls = []
+
+        class FakeResult:
+            def __init__(self, returncode):
+                self.returncode = returncode
+                self.stdout = ""
+                self.stderr = ""
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if "diff" in cmd:
+                return FakeResult(1)
+            return FakeResult(0)
+
+        with mock.patch.object(ideas.subprocess, "run", side_effect=fake_run):
+            ok = self.vault.sync_repo("new", enabled=True)
+
+        self.assertTrue(ok)
+        commit_call = [cmd for cmd in calls if "commit" in cmd]
+        self.assertEqual(len(commit_call), 1)
+        self.assertIn("add idea", commit_call[0])
+        self.assertEqual(commit_call[0][-2:], ["--", "vault"])
+        push_call = [cmd for cmd in calls if cmd[:3] == ["git", "-C", str(self.vault.repo)] and "push" in cmd]
+        self.assertTrue(any("push" in cmd for cmd in calls))
+
+    def test_sync_repo_skips_when_disabled_or_no_changes(self):
+        self.vault.repo.mkdir(parents=True, exist_ok=True)
+        self.vault.repo.joinpath(".git").mkdir()
+        with mock.patch.object(ideas.subprocess, "run") as fake_run:
+            self.assertFalse(self.vault.sync_repo("new", enabled=False))
+        self.assertFalse(fake_run.called)
+
+    def test_capture_ignores_self_dependency_in_update(self):
+        existing = self.vault.create_note(title="Audio interface", body="Old")
+        audio = self.root / "voice.wav"
+        audio.write_bytes(b"audio")
+        pipeline = FakeCapture(
+            self.vault,
+            self.config,
+            result={
+                "actions": [
+                    {
+                        "action": "update",
+                        "slug": "audio-interface",
+                        "mode": "append",
+                        "title": "Audio interface",
+                        "summary": "S.",
+                        "status": "seed",
+                        "tags": [],
+                        "depends_on": ["audio-interface"],
+                        "body": "More",
+                    }
+                ]
+            },
+        )
+        notes = pipeline.run(audio, assume_yes=True, sync=False)
+        updated = self.vault.get_note(existing.slug)
+        self.assertEqual(updated.depends_on, [])
+
+    def test_capture_rejects_slug_on_create_action(self):
+        pipeline = ideas.CapturePipeline(self.vault, self.config)
+        item = {"action": "create", "slug": "foo", "title": "T", "body": "B"}
+        with self.assertRaisesRegex(ideas.IdeasError, "create action.*must not include slug"):
+            pipeline._normalize_action(item, 1)
+
+    def test_capture_apply_creates_then_update_depends_on_it(self):
+        audio = self.root / "voice.wav"
+        audio.write_bytes(b"audio")
+        pipeline = FakeCapture(
+            self.vault,
+            self.config,
+            result={
+                "actions": [
+                    {
+                        "action": "create",
+                        "title": "First idea",
+                        "summary": "S.",
+                        "status": "seed",
+                        "tags": [],
+                        "depends_on": [],
+                        "body": "B1",
+                    },
+                    {
+                        "action": "create",
+                        "title": "Second idea",
+                        "summary": "S2.",
+                        "status": "seed",
+                        "tags": [],
+                        "depends_on": ["First idea"],
+                        "body": "B2",
+                    },
+                ]
+            },
+        )
+        notes = pipeline.run(audio, assume_yes=True, sync=False)
+        self.assertEqual(len(notes), 2)
+        second = self.vault.get_note(notes[1].slug)
+        first = self.vault.get_note(notes[0].slug)
+        self.assertIn(first.slug, second.depends_on)
+
+    def test_capture_applies_multi_action_plan_and_updates_existing_note(self):
+        existing = self.vault.create_note(title="Audio interface", body="Old body", tags=["audio"])
+        audio = self.root / "voice.wav"
+        audio.write_bytes(b"audio")
+        pipeline = FakeCapture(
+            self.vault,
+            self.config,
+            result={
+                "actions": [
+                    {
+                        "action": "update",
+                        "slug": "audint",
+                        "mode": "append",
+                        "title": "Audio interface",
+                        "summary": "More detail.",
+                        "status": "developing",
+                        "tags": ["recording"],
+                        "depends_on": [],
+                        "body": "New detail.",
+                    },
+                    {
+                        "action": "create",
+                        "title": "Second idea",
+                        "summary": "Another one.",
+                        "status": "seed",
+                        "tags": ["extra"],
+                        "depends_on": [],
+                        "body": "Body two.",
+                    },
+                ]
+            },
+        )
+        notes = pipeline.run(audio, assume_yes=True, sync=False)
+        self.assertEqual(len(notes), 2)
+        updated = self.vault.get_note(existing.slug)
+        self.assertIn("Old body", updated.body)
+        self.assertIn("New detail.", updated.body)
+        self.assertIn("recording", updated.tags)
+        self.assertTrue(any(note.title == "Second idea" for note in notes))
+
+    def test_capture_requires_yes_in_noninteractive_mode(self):
+        audio = self.root / "voice.wav"
+        audio.write_bytes(b"audio")
+        pipeline = FakeCapture(self.vault, self.config)
+        with mock.patch.object(ideas.sys, "stdin") as fake_stdin:
+            fake_stdin.isatty.return_value = False
+            with self.assertRaisesRegex(ideas.IdeasError, "--yes"):
+                pipeline.run(audio, assume_yes=False, sync=False)
+        self.assertTrue(audio.exists())
+        self.assertEqual(self.vault.all_notes(), {})
 
     def test_operation_lock_serializes_threads(self):
         first_inside = threading.Event()

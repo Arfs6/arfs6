@@ -153,13 +153,22 @@ initialize the vault; losing it means the encrypted notes cannot be recovered.
 The private GitHub repository `arfs6/ideas` exists. After initialization, add
 it as the `origin` remote with
 `git -C ~/repos/ideas remote add origin git@github.com:Arfs6/ideas.git`, then
-commit and push the ciphertext when you choose. The CLI never pushes anything
-automatically.
+set the initial upstream once with
+`git -C ~/repos/ideas push -u origin main` (after the first commit).
+After note-changing commands (`new`, `edit`, `deps add/remove`, `capture`) the
+CLI saves the note first, then tries to commit and push the ciphertext vault
+repo with a generic message (no idea titles/content). Disable this with
+`--no-sync` or `IDEAS_AUTO_SYNC=0`. If git/push fails, the saved note is kept
+and the CLI prints a warning.
 
 While unlocked, files are plaintext under `~/ideas` and are readable by other
 processes running as the same user. The CLI starts a systemd user timer to
-unmount after the lease. A read command outside an active lease mounts the vault
-read-only, prompts for the passphrase, then unmounts when that command finishes.
+unmount after the lease. `ideas unlock` keeps the vault mounted for viewing or
+updating until the lease expires or you run `ideas lock`. A read command outside
+an active lease mounts the vault read-only, prompts for the passphrase, then
+unmounts when that command finishes. `ideas capture` reuses an active lease (no
+second password prompt); if no lease is active it asks for the passphrase once
+and keeps the vault open until the lease expires or you lock it.
 This is a soft lock: open files or a busy FUSE mount can delay cleanup. Plaintext
 may also remain in memory or swap. Do not treat the lease as protection from
 malware or another process running as your account.
@@ -168,25 +177,34 @@ Notes are Markdown with title, status (`seed`, `developing`, `ready`, `parked`,
 or `done`), tags, summary, and `depends_on` slugs in front matter. Use
 `ideas deps add <slug> <dependency>` and `ideas deps show <slug>` to manage and
 inspect relationships. `ideas search <text>` searches note content and metadata.
+`ideas show`/`edit`/`deps` accept fuzzy slug abbreviations when unambiguous
+(for example `audio-interface` can match `audint`); ambiguous matches error.
 
 Capture an audio idea with:
 
 ```bash
 ideas capture ~/Downloads/voice-memo.m4a
 ideas capture recording.wav --title "Project thought" --tag product --keep-audio
+ideas capture voice.m4a --yes                # apply preview without prompt
 ```
 
-Capture locks the vault before conversion, transcribes locally, and checks
-Whisper's detected language while the vault is closed. Non-English or
-undetected language stops capture and keeps the original audio. On success it
-mounts briefly to save the note and transcript, deletes the original audio
-unless `--keep-audio` was supplied, then locks the vault again. Deletion is a
+Capture transcribes locally and checks Whisper's detected language before
+writing notes. Non-English or undetected language stops capture and keeps the
+original audio. The transcript is polished into one or more idea actions
+(create/update). Updates may append or overwrite existing notes; the CLI shows a
+preview and asks for confirmation before applying (`--yes` skips the prompt).
+When a lease is active, capture reuses it. If no lease is active, capture asks
+for the passphrase once, mounts the vault, and keeps it open until lease expiry
+or `ideas lock`.
+On success it saves notes/transcript, deletes the original audio unless
+`--keep-audio` was supplied, then tries to sync the vault repo. Deletion is a
 normal filesystem unlink, not guaranteed secure erasure on SSDs or backed-up
-filesystems. The transcript is passed to OpenCode for polishing before the vault
-is mounted; that step sends the transcript to the selected model provider. Use
-`--polisher codex` (or `IDEAS_POLISHER_BACKEND=codex`) to polish with Codex
-instead, or `--no-polish` to avoid that transfer entirely. OpenCode remains the
-default unless you set `IDEAS_POLISHER_BACKEND`.
+filesystems. The transcript (and a compact index of existing note metadata for
+update matching) is passed to the selected polisher before save; that step sends
+that text to the selected model provider. Use `--polisher codex` (or
+`IDEAS_POLISHER_BACKEND=codex`) to polish with Codex instead, or `--no-polish`
+to avoid that transfer entirely. OpenCode remains the default unless you set
+`IDEAS_POLISHER_BACKEND`.
 
 Codex runs non-interactively in a read-only sandbox and does not persist a
 session, but it can still use your local Codex configuration. Treat that as a
@@ -200,13 +218,19 @@ Useful commands:
 
 ```text
 ideas status                  Show mount and lease state
-ideas list --status seed      Filter by status
-ideas list --tag product      Filter by tag
-ideas edit <slug>             Open a note in $IDEAS_EDITOR, $VISUAL, or $EDITOR
+ideas list                    List notes (concise)
+ideas list --long --tag x     Include tags / filter by tag
+ideas show <slug-or-abbrev>   Show one note (fuzzy slug match)
+ideas edit <slug-or-abbrev>   Open a note in $IDEAS_EDITOR, $VISUAL, or $EDITOR
 ideas deps add <slug> <slug>  Add a dependency (cycles are rejected)
-ideas capture <audio>         Transcribe and polish an audio file
+ideas capture <audio>         Transcribe, preview, and apply idea actions
+ideas capture <audio> --yes   Apply capture plan without prompt
 ideas capture <audio> --polisher codex  Polish with Codex (OpenCode is default)
 ```
+
+Bash completion is installed by `setup.sh`/dotfiles manifest as
+`~/.local/share/bash-completion/completions/ideas` (it completes commands and
+known slugs when the vault is readable).
 
 The vault and lease locations can be changed with `IDEAS_REPO`, `IDEAS_MOUNT`,
 and `IDEAS_STATE_DIR`. The lease defaults to 60 minutes and can be changed with
