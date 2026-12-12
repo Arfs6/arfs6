@@ -265,10 +265,306 @@ class IdeasTests(unittest.TestCase):
         self.assertEqual(result["actions"][0]["title"], "Polished")
         self.assertEqual(result["actions"][0]["body"], "Body")
 
+    def test_opencode_polisher_reports_provider_error_concisely(self):
+        transcript = self.root / "transcript.txt"
+        transcript.write_text("A useful idea.", encoding="utf-8")
+        body = '{"type":"error","error":{"type":"FreeUsageLimitError","message":"RAW_BODY_MARKER"}}'
+        error_event = {
+            "type": "error",
+            "error": {
+                "type": "provider.free-limit",
+                "message": (
+                    "Free usage limit reached. Connect a provider or subscribe to "
+                    "OpenCode Go to keep going, or switch models."
+                ),
+                "status": 429,
+                "response": {"body": body},
+                "retryAfterMs": 36_000_000,
+            },
+        }
+        events = "\n".join(
+            [
+                ideas.json.dumps({"type": "step_start", "part": {"type": "step-start"}}),
+                ideas.json.dumps(error_event),
+            ]
+        )
+        process = ideas.subprocess.CompletedProcess([], 1, events, "")
+        seen = {}
+
+        def fake_run(cmd, description, *, timeout=None, input_text=None, check=True):
+            seen["check"] = check
+            return process
+
+        pipeline = ideas.CapturePipeline(self.vault, self.config)
+        with mock.patch.object(ideas, "resolve_executable", return_value="/fake/opencode"):
+            with mock.patch.object(ideas, "run_capture", side_effect=fake_run):
+                with self.assertRaises(ideas.IdeasError) as captured:
+                    pipeline.polish_plan(transcript)
+
+        message = str(captured.exception)
+        self.assertIn("Free usage limit reached", message)
+        self.assertIn("provider.free-limit", message)
+        self.assertIn("status 429", message)
+        self.assertIn("about 10 hours", message)
+        self.assertNotIn("RAW_BODY_MARKER", message)
+        self.assertFalse(seen["check"])
+
+    def test_opencode_polisher_reports_error_event_without_payload(self):
+        transcript = self.root / "transcript.txt"
+        transcript.write_text("A useful idea.", encoding="utf-8")
+        events = ideas.json.dumps({"type": "error", "error": None})
+        process = ideas.subprocess.CompletedProcess([], 0, events, "")
+        pipeline = ideas.CapturePipeline(self.vault, self.config)
+
+        with mock.patch.object(ideas, "resolve_executable", return_value="/fake/opencode"):
+            with mock.patch.object(ideas, "run_capture", return_value=process):
+                with self.assertRaises(ideas.IdeasError) as captured:
+                    pipeline.polish_plan(transcript)
+
+        self.assertIn("unknown error", str(captured.exception))
+
+    def test_opencode_polisher_keeps_error_after_later_empty_error_event(self):
+        transcript = self.root / "transcript.txt"
+        transcript.write_text("A useful idea.", encoding="utf-8")
+        events = "\n".join(
+            [
+                ideas.json.dumps(
+                    {"type": "error", "error": {"message": "Meaningful failure."}}
+                ),
+                ideas.json.dumps({"type": "error", "error": None}),
+                ideas.json.dumps({"type": "error", "error": {}}),
+                ideas.json.dumps({"type": "error", "error": ""}),
+                ideas.json.dumps({"type": "error", "error": "   "}),
+                ideas.json.dumps({"type": "error", "error": {"message": "   "}}),
+                ideas.json.dumps({"type": "error", "error": {"message": ""}}),
+            ]
+        )
+        process = ideas.subprocess.CompletedProcess([], 0, events, "")
+        pipeline = ideas.CapturePipeline(self.vault, self.config)
+
+        with mock.patch.object(ideas, "resolve_executable", return_value="/fake/opencode"):
+            with mock.patch.object(ideas, "run_capture", return_value=process):
+                with self.assertRaises(ideas.IdeasError) as captured:
+                    pipeline.polish_plan(transcript)
+
+        message = str(captured.exception)
+        self.assertIn("Meaningful failure", message)
+        self.assertNotIn("unknown error", message)
+
+    def test_opencode_polisher_uses_later_meaningful_error(self):
+        transcript = self.root / "transcript.txt"
+        transcript.write_text("A useful idea.", encoding="utf-8")
+        events = "\n".join(
+            [
+                ideas.json.dumps(
+                    {"type": "error", "error": {"message": "First failure."}}
+                ),
+                ideas.json.dumps(
+                    {"type": "error", "error": {"message": "Second failure."}}
+                ),
+            ]
+        )
+        process = ideas.subprocess.CompletedProcess([], 0, events, "")
+        pipeline = ideas.CapturePipeline(self.vault, self.config)
+
+        with mock.patch.object(ideas, "resolve_executable", return_value="/fake/opencode"):
+            with mock.patch.object(ideas, "run_capture", return_value=process):
+                with self.assertRaises(ideas.IdeasError) as captured:
+                    pipeline.polish_plan(transcript)
+
+        message = str(captured.exception)
+        self.assertIn("Second failure", message)
+        self.assertNotIn("First failure", message)
+
+    def test_opencode_polisher_prefers_error_over_text(self):
+        transcript = self.root / "transcript.txt"
+        transcript.write_text("A useful idea.", encoding="utf-8")
+        response = {"actions": []}
+        events = "\n".join(
+            [
+                ideas.json.dumps(
+                    {"type": "text", "part": {"text": ideas.json.dumps(response)}}
+                ),
+                ideas.json.dumps(
+                    {"type": "error", "error": {"message": "Provider failed."}}
+                ),
+            ]
+        )
+        process = ideas.subprocess.CompletedProcess([], 0, events, "")
+        pipeline = ideas.CapturePipeline(self.vault, self.config)
+
+        with mock.patch.object(ideas, "resolve_executable", return_value="/fake/opencode"):
+            with mock.patch.object(ideas, "run_capture", return_value=process):
+                with self.assertRaises(ideas.IdeasError) as captured:
+                    pipeline.polish_plan(transcript)
+
+        self.assertIn("Provider failed", str(captured.exception))
+
+    def test_opencode_polisher_reports_nonzero_exit_without_error_event(self):
+        transcript = self.root / "transcript.txt"
+        transcript.write_text("A useful idea.", encoding="utf-8")
+        process = ideas.subprocess.CompletedProcess(
+            [], 3, '{"type":"step_start"}', "stderr detail"
+        )
+        pipeline = ideas.CapturePipeline(self.vault, self.config)
+
+        with mock.patch.object(ideas, "resolve_executable", return_value="/fake/opencode"):
+            with mock.patch.object(ideas, "run_capture", return_value=process):
+                with self.assertRaisesRegex(
+                    ideas.IdeasError, r"failed \(exit 3\): stderr detail"
+                ):
+                    pipeline.polish_plan(transcript)
+
+    def test_format_opencode_error_accepts_string_payload(self):
+        self.assertEqual(ideas.format_opencode_error("  boom  "), "boom")
+        self.assertEqual(
+            ideas.format_opencode_error("   "), "opencode reported an unknown error"
+        )
+
+    def test_format_opencode_error_ignores_payload_without_detail(self):
+        for payload in (None, {}, {"message": "   "}, {"retryAfterMs": 0}, [], 0):
+            with self.subTest(payload=payload):
+                self.assertEqual(
+                    ideas.format_opencode_error(payload),
+                    "opencode reported an unknown error",
+                )
+
+    def test_format_opencode_error_uses_singular_retry_units(self):
+        one_second = ideas.format_opencode_error({"retryAfterMs": 1_500})
+        one_minute = ideas.format_opencode_error({"retryAfterMs": 60_000})
+
+        self.assertIn("about 1 second", one_second)
+        self.assertNotIn("1 seconds", one_second)
+        self.assertIn("about 1 minute", one_minute)
+        self.assertNotIn("1 minutes", one_minute)
+
+    def test_opencode_polisher_passes_selected_model(self):
+        response = {
+            "actions": [
+                {
+                    "action": "create",
+                    "title": "Polished",
+                    "summary": "Summary",
+                    "status": "seed",
+                    "tags": [],
+                    "depends_on": [],
+                    "body": "Body",
+                }
+            ]
+        }
+        transcript = self.root / "transcript.txt"
+        transcript.write_text("A useful idea.", encoding="utf-8")
+        events = ideas.json.dumps(
+            {"type": "text", "part": {"text": ideas.json.dumps(response)}}
+        )
+        process = ideas.subprocess.CompletedProcess([], 0, events, "")
+        seen = {}
+
+        def fake_run(cmd, description, *, timeout=None, input_text=None, check=True):
+            seen["cmd"] = cmd
+            return process
+
+        pipeline = ideas.CapturePipeline(
+            self.vault, self.config, polisher_model="google/gemini-3.5-flash-lite"
+        )
+        with mock.patch.object(ideas, "resolve_executable", return_value="/fake/opencode"):
+            with mock.patch.object(ideas, "run_capture", side_effect=fake_run):
+                result = pipeline.polish_plan(transcript)
+
+        self.assertEqual(result["actions"][0]["title"], "Polished")
+        self.assertIn("--model", seen["cmd"])
+        self.assertEqual(
+            seen["cmd"][seen["cmd"].index("--model") + 1],
+            "google/gemini-3.5-flash-lite",
+        )
+
+    def test_opencode_polisher_omits_model_when_unset(self):
+        response = {
+            "actions": [
+                {
+                    "action": "create",
+                    "title": "Polished",
+                    "summary": "Summary",
+                    "status": "seed",
+                    "tags": [],
+                    "depends_on": [],
+                    "body": "Body",
+                }
+            ]
+        }
+        transcript = self.root / "transcript.txt"
+        transcript.write_text("A useful idea.", encoding="utf-8")
+        events = ideas.json.dumps(
+            {"type": "text", "part": {"text": ideas.json.dumps(response)}}
+        )
+        process = ideas.subprocess.CompletedProcess([], 0, events, "")
+        seen = {}
+
+        def fake_run(cmd, description, *, timeout=None, input_text=None, check=True):
+            seen["cmd"] = cmd
+            return process
+
+        pipeline = ideas.CapturePipeline(self.vault, self.config, polisher_model="")
+        with mock.patch.object(ideas, "resolve_executable", return_value="/fake/opencode"):
+            with mock.patch.object(ideas, "run_capture", side_effect=fake_run):
+                pipeline.polish_plan(transcript)
+
+        self.assertNotIn("--model", seen["cmd"])
+
+    def test_opencode_polisher_rejects_empty_output(self):
+        transcript = self.root / "transcript.txt"
+        transcript.write_text("A useful idea.", encoding="utf-8")
+        process = ideas.subprocess.CompletedProcess([], 0, "", "")
+        pipeline = ideas.CapturePipeline(self.vault, self.config)
+
+        with mock.patch.object(ideas, "resolve_executable", return_value="/fake/opencode"):
+            with mock.patch.object(ideas, "run_capture", return_value=process):
+                with self.assertRaisesRegex(ideas.IdeasError, "returned no text"):
+                    pipeline.polish_plan(transcript)
+
+    def test_capture_parser_and_env_configure_polisher_model(self):
+        args = ideas.build_parser().parse_args(
+            ["capture", "clip.m4a", "--polisher-model", "google/cli"]
+        )
+
+        self.assertEqual(args.polisher_model, "google/cli")
+        with mock.patch.dict(
+            ideas.os.environ, {"IDEAS_POLISHER_MODEL": "google/env"}, clear=False
+        ):
+            self.assertEqual(
+                ideas.Config.from_args(args).polisher_model, "google/env"
+            )
+        with mock.patch.dict(ideas.os.environ, {}, clear=False):
+            ideas.os.environ.pop("IDEAS_POLISHER_MODEL", None)
+            self.assertEqual(
+                ideas.Config.from_args(args).polisher_model,
+                ideas.DEFAULT_POLISHER_MODEL,
+            )
+        with mock.patch.dict(
+            ideas.os.environ, {"IDEAS_POLISHER_MODEL": ""}, clear=False
+        ):
+            self.assertEqual(ideas.Config.from_args(args).polisher_model, "")
+
+    def test_polisher_model_cli_overrides_environment(self):
+        args = ideas.build_parser().parse_args(
+            ["capture", "clip.m4a", "--polisher-model", "google/cli"]
+        )
+
+        with mock.patch.dict(
+            ideas.os.environ, {"IDEAS_POLISHER_MODEL": "google/env"}, clear=False
+        ):
+            config = ideas.Config.from_args(args)
+            pipeline = ideas.CapturePipeline(
+                self.vault, config, polisher_model=args.polisher_model
+            )
+
+        self.assertEqual(pipeline.polisher_model, "google/cli")
+
     def test_default_polisher_backend_is_opencode(self):
         pipeline = ideas.CapturePipeline(self.vault, self.config)
 
         self.assertEqual(pipeline.backend, "opencode")
+        self.assertEqual(pipeline.polisher_model, ideas.DEFAULT_POLISHER_MODEL)
         self.assertEqual(pipeline.codex_bin, "codex")
         self.assertIn("Organize everything", ideas.POLISH_PROMPT)
 

@@ -22,7 +22,7 @@ import time
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 STATUSES = ("seed", "developing", "ready", "parked", "done")
 DEFAULT_STATUS = "seed"
@@ -76,6 +76,8 @@ Rules:
   clearly stated.
 - Output JSON only. No markdown fences, preamble, or explanation.
 """
+
+DEFAULT_POLISHER_MODEL = "google/gemini-3.5-flash-lite"
 
 
 def build_polish_prompt(existing: List[Dict[str, Any]]) -> str:
@@ -276,6 +278,61 @@ def tail(text: Optional[str], limit: int = 1600) -> str:
     return value[-limit:]
 
 
+def describe_opencode_error(
+    error: Any,
+) -> Tuple[str, str, Optional[int], Optional[int]]:
+    if isinstance(error, str):
+        return error.strip(), "", None, None
+    if not isinstance(error, dict):
+        return "", "", None, None
+    message = error.get("message")
+    text = message.strip() if isinstance(message, str) else ""
+    kind = error.get("type")
+    kind_text = kind.strip() if isinstance(kind, str) else ""
+    status = error.get("status")
+    status_value = (
+        status if isinstance(status, int) and not isinstance(status, bool) else None
+    )
+    retry = error.get("retryAfterMs")
+    retry_seconds = (
+        int(retry / 1000)
+        if isinstance(retry, (int, float)) and not isinstance(retry, bool) and retry > 0
+        else None
+    )
+    return text, kind_text, status_value, retry_seconds
+
+
+def opencode_error_has_detail(error: Any) -> bool:
+    text, kind, status, retry_seconds = describe_opencode_error(error)
+    return bool(text or kind or status is not None or retry_seconds is not None)
+
+
+def format_opencode_error(error: Any) -> str:
+    text, kind, status, retry_seconds = describe_opencode_error(error)
+    if not text and not kind and status is None and retry_seconds is None:
+        return "opencode reported an unknown error"
+    text = text or "opencode reported an error"
+    details: List[str] = []
+    if kind:
+        details.append(kind)
+    if status is not None:
+        details.append(f"status {status}")
+    if retry_seconds is not None:
+        if text.endswith((".", "!", "?")):
+            text += " Try again in about "
+        else:
+            text += "; try again in about "
+        if retry_seconds >= 7200:
+            amount, unit = max(1, retry_seconds // 3600), "hour"
+        elif retry_seconds >= 60:
+            amount, unit = max(1, retry_seconds // 60), "minute"
+        else:
+            amount, unit = max(1, retry_seconds), "second"
+        text += f"{amount} {unit}" + ("" if amount == 1 else "s")
+    suffix = f" ({', '.join(details)})" if details else ""
+    return text + suffix
+
+
 def run_streaming(
     cmd: List[str],
     description: str,
@@ -296,6 +353,7 @@ def run_capture(
     *,
     timeout: Optional[int] = None,
     input_text: Optional[str] = None,
+    check: bool = True,
 ) -> subprocess.CompletedProcess:
     try:
         proc = subprocess.run(
@@ -312,7 +370,7 @@ def run_capture(
         raise IdeasError(f"{description}: command not found: {cmd[0]}") from None
     except subprocess.TimeoutExpired:
         raise IdeasError(f"{description} timed out after {timeout}s") from None
-    if proc.returncode != 0:
+    if check and proc.returncode != 0:
         detail = tail(proc.stderr or proc.stdout)
         suffix = f": {detail}" if detail else ""
         raise IdeasError(f"{description} failed (exit {proc.returncode}){suffix}")
@@ -537,6 +595,7 @@ class Config:
     editor: str = ""
     polisher_backend: str = "opencode"
     polisher_agent: str = "idea-polisher"
+    polisher_model: str = DEFAULT_POLISHER_MODEL
     codex_model: str = ""
     polish_timeout: int = 300
     auto_sync: bool = True
@@ -593,6 +652,9 @@ class Config:
             editor=editor,
             polisher_backend=polisher_backend,
             polisher_agent=os.environ.get("IDEAS_POLISHER_AGENT", "idea-polisher"),
+            polisher_model=os.environ.get(
+                "IDEAS_POLISHER_MODEL", DEFAULT_POLISHER_MODEL
+            ).strip(),
             codex_model=os.environ.get("IDEAS_CODEX_MODEL", ""),
             polish_timeout=polish_timeout,
             auto_sync=auto_sync,
@@ -1277,6 +1339,7 @@ class CapturePipeline:
         whisper_model: Optional[Path] = None,
         agent: Optional[str] = None,
         backend: Optional[str] = None,
+        polisher_model: Optional[str] = None,
         codex_bin: Optional[str] = None,
         codex_model: Optional[str] = None,
     ) -> None:
@@ -1288,6 +1351,8 @@ class CapturePipeline:
         self.backend = (backend or config.polisher_backend).strip().lower()
         if self.backend not in {"opencode", "codex"}:
             raise IdeasError("polisher backend must be 'opencode' or 'codex'")
+        selected_model = polisher_model if polisher_model is not None else config.polisher_model
+        self.polisher_model = (selected_model or "").strip()
         self.codex_bin = codex_bin or config.codex
         self.codex_model = codex_model if codex_model is not None else config.codex_model
         self.audio_deleted = False
@@ -1374,23 +1439,27 @@ class CapturePipeline:
 
     def polish_with_opencode(self, transcript_path: Path, *, prompt: Optional[str] = None) -> str:
         opencode = resolve_executable(self.config.opencode, "opencode")
+        cmd = [
+            opencode,
+            "run",
+            "--agent",
+            self.agent,
+            "--format",
+            "json",
+            "--archived",
+        ]
+        if self.polisher_model:
+            cmd.extend(["--model", self.polisher_model])
+        cmd.extend(["--file", str(transcript_path), prompt or POLISH_PROMPT])
         proc = run_capture(
-            [
-                opencode,
-                "run",
-                "--agent",
-                self.agent,
-                "--format",
-                "json",
-                "--archived",
-                "--file",
-                str(transcript_path),
-                prompt or POLISH_PROMPT,
-            ],
+            cmd,
             "polishing the transcript with opencode",
             timeout=self.config.polish_timeout,
+            check=False,
         )
         texts: List[str] = []
+        error: Any = None
+        saw_error = False
         for line in proc.stdout.splitlines():
             value = line.strip()
             if not value:
@@ -1401,7 +1470,14 @@ class CapturePipeline:
                 continue
             if not isinstance(event, dict):
                 continue
-            if event.get("type") != "text":
+            kind = event.get("type")
+            if kind == "error":
+                saw_error = True
+                payload = event.get("error")
+                if opencode_error_has_detail(payload):
+                    error = payload
+                continue
+            if kind != "text":
                 continue
             part = event.get("part") or {}
             if not isinstance(part, dict):
@@ -1409,7 +1485,23 @@ class CapturePipeline:
             text = part.get("text")
             if text:
                 texts.append(text)
-        return "\n".join(texts).strip()
+        if saw_error:
+            raise IdeasError(
+                "polishing the transcript with opencode failed: "
+                + format_opencode_error(error)
+            )
+        if proc.returncode != 0:
+            detail = tail(proc.stderr or proc.stdout)
+            suffix = f": {detail}" if detail else ""
+            raise IdeasError(
+                f"polishing the transcript with opencode failed (exit {proc.returncode}){suffix}"
+            )
+        result = "\n".join(texts).strip()
+        if not result:
+            detail = tail(proc.stderr)
+            suffix = f": {detail}" if detail else ""
+            raise IdeasError(f"polishing the transcript with opencode returned no text{suffix}")
+        return result
 
     def polish_with_codex(self, transcript_path: Path, *, prompt: Optional[str] = None) -> str:
         codex = resolve_executable(self.codex_bin, "codex")
@@ -2241,6 +2333,7 @@ def command_capture(args: argparse.Namespace, config: Config, vault: Vault) -> i
         whisper_model=Path(args.model) if args.model else None,
         agent=args.agent,
         backend=getattr(args, "polisher", None),
+        polisher_model=getattr(args, "polisher_model", None),
     )
     try:
         notes = pipeline.run(
@@ -2371,6 +2464,14 @@ def build_parser() -> argparse.ArgumentParser:
     capture_parser.add_argument("--model", help="whisper.cpp model path")
     capture_parser.add_argument("--whisper-bin", help="whisper.cpp binary path")
     capture_parser.add_argument("--agent", help="OpenCode polishing agent name")
+    capture_parser.add_argument(
+        "--polisher-model",
+        help=(
+            "OpenCode polishing model; overrides IDEAS_POLISHER_MODEL "
+            "(for example google/gemini-3.5-flash-lite, or empty to inherit "
+            "the OpenCode default)"
+        ),
+    )
     capture_parser.set_defaults(func=command_capture)
 
     return parser

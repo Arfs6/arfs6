@@ -208,9 +208,17 @@ to avoid that transfer entirely. OpenCode remains the default unless you set
 
 Codex runs non-interactively in a read-only sandbox and does not persist a
 session, but it can still use your local Codex configuration. Treat that as a
-broader trust boundary than the dedicated OpenCode `idea-polisher` agent. The
-OpenCode agent can be selected with `--agent`/`IDEAS_POLISHER_AGENT`; the Codex
-model can be selected with `IDEAS_CODEX_MODEL`; binaries can be overridden with
+broader trust boundary than the dedicated OpenCode `idea-polisher` agent. By
+default capture passes `--model google/gemini-3.5-flash-lite` to OpenCode instead
+of inheriting the general default model, because capture only needs a small
+structured-JSON formatting task and the free default model can hit account usage
+limits. Select another model with `--polisher-model`/`IDEAS_POLISHER_MODEL`
+(set the environment variable to an empty value to inherit the OpenCode
+default), or a different agent with `--agent`/`IDEAS_POLISHER_AGENT`. When the
+provider returns an error (for example a rate or usage limit), capture prints
+the provider's message and retry hint and falls back to the raw transcript; it
+does not dump the full provider JSON. The Codex model can be selected with
+`IDEAS_CODEX_MODEL`; binaries can be overridden with
 `IDEAS_OPENCODE`/`IDEAS_CODEX`; and polish timeout with `IDEAS_POLISH_TIMEOUT`
 (seconds).
 
@@ -301,3 +309,26 @@ directory if needed.
 - Email: arfs6.mail@gmail.com
 - Mastodon: [arfs6@hachyderm.io](https://hachyderm.io/@arfs6)
 - X: <https://twitter.com/arf_s6>
+
+# Weekly internship demo
+
+The OpenCode `weekly-demo` skill builds a narrated Upstat weekly demo from
+GitHub activity and notes for work that GitHub does not capture. Install the
+dotfiles links in `dotfiles.manifest`, then run `weekly-demo status` and
+`weekly-demo run`. The skill presents the collected activity inline, prepares
+an editable storyboard, and renders an MP4 under
+`~/videos/cuelabs-weekly-demo/runs/` using Piper from `~/proj` and FFmpeg.
+
+The generated storyboard JSON uses `{"scenes":[{"title":"...",
+"narration":"...","bullets":["..."]}]}`. Edit it to refine scene order,
+narration, and slide text before rendering. Captions are burned into the video.
+Activity collection checks repository events, the authenticated user's
+activity feed (including private events when `gh` is authenticated as that
+user), issues and PRs they authored, and their repository issue comments. It
+filters duplicate records and routine status comments. Coverage is reported as
+partial while review details, review comments, complete commit lists, and
+GitHub feed caps may leave gaps.
+The Lessac medium voice model is expected at
+`~/proj/models/piper/en_US-lessac-medium.onnx`. Once the user approves the
+video, run `weekly-demo complete <run-id>` to save the activity cutoff for the
+next demo. Rendering alone does not advance the checkpoint.

@@ -5,10 +5,10 @@ description: Start or resume the user's Upstat internship demo, review GitHub ac
 
 # Weekly internship demo
 
-Use `weekly-demo` as the interface for a manual Upstat demo run. This initial
-version saves an activity draft; it does not render the video yet. Since this
-version cannot advance the checkpoint, rerunning covers the same interval and
-creates another draft rather than losing uncovered activity.
+Use `weekly-demo` as the interface for a manual Upstat demo run. It collects an
+activity draft, prepares an editable storyboard, and renders a narrated MP4
+with Piper and FFmpeg. The checkpoint advances only after the user reviews and
+approves the finished video.
 
 ## Run flow
 
@@ -20,8 +20,8 @@ creates another draft rather than losing uncovered activity.
 4. Run `weekly-demo run`. Pass `--since` when the user changes the start time;
    pass `--notes` or `--notes-file` for supplied work details. The CLI checks
    the `gh` login and asks before continuing if it is not `arfs6`.
-5. Read the generated `manifest.json`. Explain which events were found, which
-   routine comments were excluded, which event sources were checked, and any
+5. Read the generated `manifest.json`. Explain which activities were found,
+   which routine comments were excluded, which sources were checked, and any
    coverage warnings. Do not describe the result as a complete activity history
    when coverage is marked partial.
 6. Present a concise activity summary and proposed scene list in the
@@ -31,6 +31,23 @@ creates another draft rather than losing uncovered activity.
    `--exclude-id <event-id>`. Append new notes with `--notes` or `--notes-file`.
    The resume command reprints and updates the saved draft without fetching a
    new activity window.
+7. Ask the CLI to create a starter storyboard with
+   `weekly-demo render <run-id>`. Read `storyboard.json`, then rewrite its scenes
+   into a concise, accurate script. Every scene has `title`, `narration`, and
+   `bullets`; keep GitHub source links visible in bullets where relevant. Use
+   generated slides as the default visual. Group related work into a narrative,
+   rather than reading event titles one by one. Keep the estimated video below
+   five minutes; if it is likely to exceed five minutes, tell the user and trim
+   the scene plan before rendering.
+8. Show the final scene outline and narration plan inline before rendering.
+   Render by running `weekly-demo render <run-id>` again. It uses the Lessac
+   medium Piper voice from `~/proj`, generates slides, burns visible captions
+   into the video, and reports actual duration. If it exceeds five minutes,
+   alert the user and offer to shorten and rerender.
+9. Provide the MP4 path under `~/videos/cuelabs-weekly-demo/` for playback.
+   Wait for the user's review. Apply requested narration or scene edits in
+   `storyboard.json` and rerender. Run
+   `weekly-demo complete <run-id>` only after the user approves the final video.
 
 ## Guardrails
 
@@ -38,10 +55,16 @@ creates another draft rather than losing uncovered activity.
   GitHub.
 - Keep work details supplied by the user separate from GitHub evidence and
   label their source.
-- Never imply that this initial CLI slice produced a video. It saves a draft
-  under `~/videos/cuelabs-weekly-demo/runs/` and does not advance the checkpoint.
-- GitHub's repository events source has a limited lookback and can be delayed.
-  Report the coverage status and warnings from the manifest.
+- The `weekly-demo complete` command advances the checkpoint only after the
+  user approves the final video. A rendered draft alone does not advance it.
+- Do not claim the Lessac medium voice or generated slides are a screenshot or
+  recording of the live application.
+- The collector checks repository events, the authenticated user's activity
+  feed (including private events when `gh` is authenticated as that user),
+  issues/PRs authored in the interval, and repository issue
+  comments authored in the interval. Reviews, review comments, and commits still
+  need dedicated collection. The public feeds can be capped and delayed; report
+  the coverage status and warnings from the manifest.
 - VHS is not required for this initial workflow. If terminal-video capture is
   considered later, explain that it scripts terminal actions into a repeatable
   video before adding it as a dependency.

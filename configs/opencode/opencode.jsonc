@@ -5,33 +5,94 @@
 	"websearch": { "provider": "random" },
 	"formatter": true,
 
-"provider": {
-  "maximo": {
-    "name": "Maximo AI",
-    "npm": "@ai-sdk/openai-compatible",
-    "options": {
-      "baseURL": "https://api.maximoai.co/v1",
-      "apiKey": "{file:~/.config/opencode/secrets/maximo-api-key}"
-    },
-    "models": {
-      "maximo-atlas-1.5": {
-        "name": "Maximo Atlas 1.5"
-      },
-      "maximo-pandora-3.9-nano-1201": {
-        "name": "Maximo Pandora 3.9 Nano"
-      }
-    }
-  },
+"providers": {
   "mytabulon": {
     "name": "MyTabulon",
-    "npm": "@ai-sdk/openai-compatible",
-    "options": {
+    "package": "@opencode/ai/providers/openai-compatible",
+    "settings": {
       "baseURL": "https://api.mytabulon.com/v1",
       "apiKey": "{file:~/.config/opencode/secrets/mytabulon-api-key}"
     },
     "models": {
       "maximo-atlas-1.5": {
-        "name": "Maximo Atlas 1.5"
+        "name": "Maximo Atlas 1.5",
+        "limit": {
+          "context": 1000000,
+          "output": 131072
+        },
+        "capabilities": {
+          "tools": true,
+          "input": ["text", "image", "pdf"],
+          "reasoning": {
+            "supported": true,
+            "effort": ["low", "medium", "high", "xhigh", "max"]
+          }
+        },
+        "cost": {
+          "input": 0.2,
+          "output": 1,
+          "cache": {
+            "read": 0.03
+          }
+        }
+      },
+      "maximo-atlas-1.5-cyber-blue": {
+        "name": "Maximo Atlas 1.5 Cyber Blue",
+        "limit": {
+          "context": 1000000,
+          "output": 131072
+        },
+        "capabilities": {
+          "tools": true,
+          "input": ["text", "image", "pdf"],
+          "reasoning": {
+            "supported": true,
+            "effort": ["low", "medium", "high", "xhigh", "max"]
+          }
+        },
+        "cost": {
+          "input": 0.2,
+          "output": 1,
+          "cache": {
+            "read": 0.03
+          }
+        }
+      },
+      "maximo-atlas-1.6": {
+        "name": "Maximo Atlas 1.6 Preview",
+        "limit": {
+          "context": 1000000
+        },
+        "capabilities": {
+          "tools": true,
+          "input": ["text", "image", "pdf", "audio", "video"],
+          "reasoning": {
+            "supported": true,
+            "effort": ["low", "medium", "high", "xhigh", "max"]
+          }
+        },
+        "cost": {
+          "input": 0.1,
+          "output": 0.6,
+          "cache": {
+            "read": 0.01
+          }
+        }
+      },
+      "maximo-decisions-1": {
+        "name": "Maximo Decisions 1",
+        "type": "decision",
+        "limit": {
+          "context": 1050000
+        },
+        "capabilities": {
+          "tools": false,
+          "input": ["text", "image"]
+        },
+        "cost": {
+          "input": 0.1,
+          "output": 0
+        }
       }
     }
   }

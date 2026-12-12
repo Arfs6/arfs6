@@ -5,12 +5,14 @@
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -142,24 +144,33 @@ def write_json_atomic(path: Path, data: dict[str, Any]) -> None:
         raise WeeklyDemoError(f"could not write {path}: {exc}") from exc
 
 
-def collect_repository_events(repo: str) -> tuple[list[dict[str, Any]], int]:
-    endpoint = f"repos/{repo}/events?per_page=100"
+def collect_api_items(endpoint: str) -> list[dict[str, Any]]:
     result = run_gh(["api", "--paginate", "--jq", ".[]", endpoint])
-    events: list[dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
     for line_number, line in enumerate(result.stdout.splitlines(), start=1):
         if not line.strip():
             continue
         try:
             value = json.loads(line)
         except json.JSONDecodeError as exc:
-            raise WeeklyDemoError(f"could not parse GitHub event JSON on output line {line_number}") from exc
+            raise WeeklyDemoError(f"could not parse GitHub API JSON on output line {line_number}") from exc
         if isinstance(value, dict):
-            events.append(value)
+            items.append(value)
+    return items
+
+
+def collect_repository_events(repo: str) -> tuple[list[dict[str, Any]], int]:
+    events = collect_api_items(f"repos/{repo}/events?per_page=100")
+    return events, len(events)
+
+
+def collect_user_events(actor: str) -> tuple[list[dict[str, Any]], int]:
+    events = collect_api_items(f"users/{actor}/events?per_page=100")
     return events, len(events)
 
 
 def event_url(repo: str, payload: dict[str, Any], event_type: str) -> str:
-    for key in ("issue", "pull_request", "comment", "release"):
+    for key in ("comment", "issue", "pull_request", "release"):
         value = payload.get(key)
         if isinstance(value, dict) and isinstance(value.get("html_url"), str):
             return value["html_url"]
@@ -208,8 +219,7 @@ def event_summary(event: dict[str, Any], repo: str) -> dict[str, Any] | None:
         description = f"#{number} {description}"
 
     body = str(comment.get("body") or "")
-    normalized_body = " ".join(body.lower().split()).strip(" .!\t\n")
-    filtered_reason = "routine status comment" if normalized_body in BOILERPLATE_COMMENTS else None
+    filtered_reason = "routine status comment" if is_boilerplate(body) else None
     actor = event.get("actor") if isinstance(event.get("actor"), dict) else {}
     created_at = event.get("created_at")
     if not isinstance(created_at, str):
@@ -226,6 +236,82 @@ def event_summary(event: dict[str, Any], repo: str) -> dict[str, Any] | None:
         "url": event_url(repo, payload, event_type),
         "include_by_default": filtered_reason is None,
         "excluded_reason": filtered_reason,
+    }
+
+
+def is_boilerplate(body: str) -> bool:
+    normalized = " ".join(body.lower().split()).strip(" .!\t\n")
+    if normalized in BOILERPLATE_COMMENTS:
+        return True
+    return bool(re.match(r"^(?:in progress|work in progress|working on it)\s*[:.!-]", normalized))
+
+
+def collect_issue_comments(repo: str, since: datetime) -> list[dict[str, Any]]:
+    since_utc = since.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return collect_api_items(
+        f"repos/{repo}/issues/comments?since={since_utc}&sort=created&direction=asc&per_page=100"
+    )
+
+
+def collect_recent_issues(repo: str, since: datetime) -> list[dict[str, Any]]:
+    since_utc = since.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return collect_api_items(f"repos/{repo}/issues?state=all&since={since_utc}&per_page=100")
+
+
+def issue_number_from_url(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    match = re.search(r"/(?:issues|pull)/(\d+)(?:$|[#?])", value)
+    return match.group(1) if match else None
+
+
+def comment_summary(comment: dict[str, Any], repo: str) -> dict[str, Any] | None:
+    user = comment.get("user") if isinstance(comment.get("user"), dict) else {}
+    created_at = comment.get("created_at")
+    if not isinstance(created_at, str):
+        return None
+    body = str(comment.get("body") or "")
+    first_line = next((line.strip() for line in body.splitlines() if line.strip()), "commented")
+    issue_url = str(comment.get("issue_url") or "")
+    number = issue_number_from_url(issue_url)
+    description = f"#{number} comment: {first_line[:220]}" if number else f"Comment: {first_line[:220]}"
+    filtered = is_boilerplate(body)
+    return {
+        "id": f"issue-comment-{comment.get('id', '')}",
+        "type": "IssueCommentEvent",
+        "category": "Issue Comment",
+        "actor": str(user.get("login") or ""),
+        "created_at": created_at,
+        "description": description,
+        "body": body or None,
+        "url": str(comment.get("html_url") or issue_url or f"https://github.com/{repo}"),
+        "include_by_default": not filtered,
+        "excluded_reason": "routine status comment" if filtered else None,
+        "source": "repository_issue_comments",
+    }
+
+
+def authored_issue_summary(issue: dict[str, Any], repo: str) -> dict[str, Any] | None:
+    created_at = issue.get("created_at")
+    if not isinstance(created_at, str):
+        return None
+    pull_request = isinstance(issue.get("pull_request"), dict)
+    issue_type = "PullRequestEvent" if pull_request else "IssuesEvent"
+    title = str(issue.get("title") or "Untitled")
+    number = issue.get("number")
+    url = str(issue.get("html_url") or f"https://github.com/{repo}")
+    return {
+        "id": f"authored-resource-{number}",
+        "type": issue_type,
+        "category": "Pull Request" if pull_request else "Issue",
+        "actor": str((issue.get("user") or {}).get("login") or "") if isinstance(issue.get("user"), dict) else "",
+        "created_at": created_at,
+        "description": f"#{number} opened: {title}",
+        "body": str(issue.get("body") or "") or None,
+        "url": url,
+        "include_by_default": True,
+        "excluded_reason": None,
+        "source": "repository_issues",
     }
 
 
@@ -287,7 +373,7 @@ def print_summary(
     print(f"\nWeekly demo draft {run_id}")
     print(f"Project: {repo} | GitHub user: {actor}")
     print(f"Activity window: {isoformat(since)} → {isoformat(through)}")
-    print(f"Coverage: {completeness} ({len(events)} matching events from repository events feed)")
+    print(f"Coverage: {completeness} ({len(events)} matching activities across checked sources)")
     for warning in warnings:
         print(f"Warning: {warning}")
     print("\nActivity proposed for the video:")
@@ -320,7 +406,7 @@ def print_summary(
     if notes:
         print(f"{len(notes.splitlines())} line(s) of user notes are available for a separate scene.")
     print(f"\nSaved draft: {manifest_path}")
-    print("This initial CLI slice does not render video and does not advance the checkpoint.")
+    print("This draft is ready for scene review; rendering does not advance the checkpoint until you approve the finished video.")
 
 
 def command_status(args: argparse.Namespace) -> int:
@@ -339,8 +425,7 @@ def command_status(args: argparse.Namespace) -> int:
 
 
 def command_resume(args: argparse.Namespace) -> int:
-    if not re.fullmatch(r"\d{8}T\d{6}Z-[a-f0-9]{6}", args.run_id):
-        raise WeeklyDemoError("run ID must look like 20261209T153000Z-a1b2c3")
+    validate_run_id(args.run_id)
     output_dir = args.output_dir.expanduser()
     manifest_path = output_dir / "runs" / args.run_id / "manifest.json"
     try:
@@ -418,6 +503,185 @@ def command_resume(args: argparse.Namespace) -> int:
     return 0
 
 
+def validate_run_id(run_id: str) -> None:
+    if not re.fullmatch(r"\d{8}T\d{6}Z-[a-f0-9]{6}", run_id):
+        raise WeeklyDemoError("run ID must look like 20261209T153000Z-a1b2c3")
+
+
+def run_media_command(command: list[str], *, label: str) -> subprocess.CompletedProcess[str]:
+    try:
+        result = subprocess.run(command, check=False, capture_output=True, text=True)
+    except FileNotFoundError as exc:
+        raise WeeklyDemoError(f"{label} executable was not found: {command[0]}") from exc
+    if result.returncode:
+        detail = result.stderr.strip()[-1800:] or result.stdout.strip()[-1800:]
+        raise WeeklyDemoError(f"{label} failed: {detail}")
+    return result
+
+
+def svg_escape(value: str) -> str:
+    return html.escape(value, quote=True)
+
+
+def scene_svg(title: str, bullets: list[str], index: int, count: int) -> str:
+    rows: list[str] = []
+    y = 290
+    for bullet in bullets[:5]:
+        lines = textwrap.wrap(bullet, width=58) or [""]
+        for line in lines[:2]:
+            rows.append(f'<text x="150" y="{y}" class="body">{svg_escape(line)}</text>')
+            y += 58
+        y += 22
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#101a33"/><stop offset="1" stop-color="#174d61"/></linearGradient></defs>
+<rect width="1280" height="720" fill="url(#bg)"/><rect x="86" y="76" width="1108" height="500" rx="28" fill="#111827" fill-opacity=".82" stroke="#58d5c9" stroke-width="2"/>
+<text x="150" y="164" class="eyebrow">UPSTAT · WEEKLY INTERNSHIP DEMO</text>
+<text x="150" y="235" class="title">{svg_escape(title[:90])}</text>
+{''.join(rows)}
+<text x="150" y="546" class="footer">Generated slides · {index:02d} / {count:02d}</text>
+<style>.eyebrow{{font:600 20px sans-serif;fill:#72e2d3;letter-spacing:3px}}.title{{font:700 42px sans-serif;fill:#fff}}.body{{font:400 28px sans-serif;fill:#e5edf5}}.footer{{font:400 18px sans-serif;fill:#9badc3}}</style></svg>'''
+
+
+def ffmpeg_filter_path(path: Path) -> str:
+    return str(path.resolve()).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+
+
+def srt_timestamp(seconds: float) -> str:
+    milliseconds = max(0, round(seconds * 1000))
+    hours, remainder = divmod(milliseconds, 3_600_000)
+    minutes, remainder = divmod(remainder, 60_000)
+    whole_seconds, millis = divmod(remainder, 1000)
+    return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d},{millis:03d}"
+
+
+def command_render(args: argparse.Namespace) -> int:
+    validate_run_id(args.run_id)
+    output_dir = args.output_dir.expanduser()
+    run_dir = output_dir / "runs" / args.run_id
+    manifest_path = run_dir / "manifest.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise WeeklyDemoError(f"could not read run manifest {manifest_path}: {exc}") from exc
+    if not isinstance(manifest, dict) or manifest.get("run_id") != args.run_id:
+        raise WeeklyDemoError(f"invalid run manifest: {manifest_path}")
+    activities = manifest.get("activities")
+    if not isinstance(activities, list):
+        raise WeeklyDemoError("manifest has no activity list")
+    selected = [item for item in activities if isinstance(item, dict) and item.get("include_by_default")]
+    notes = manifest.get("notes", {})
+    notes_text = str(notes.get("text") or "") if isinstance(notes, dict) else ""
+    storyboard_path = args.storyboard.expanduser() if args.storyboard else run_dir / "storyboard.json"
+    if not storyboard_path.exists():
+        scenes: list[dict[str, Any]] = [{"title": "This week at a glance", "narration": f"This demo covers {len(selected)} selected Upstat activities.", "bullets": [f"{len(selected)} selected GitHub activities", "Additional work notes included" if notes_text else "No additional notes supplied"]}]
+        for item in selected:
+            scenes.append({"title": item["description"], "narration": item["description"], "bullets": [item["type"], item["created_at"][:10], item["url"]]})
+        if notes_text:
+            scenes.append({"title": "Work beyond GitHub", "narration": notes_text, "bullets": notes_text.splitlines()[:5]})
+        write_json_atomic(storyboard_path, {"scenes": scenes})
+        print(f"Created starter storyboard for agent editing: {storyboard_path}")
+        print("Review and improve its narration and slides, then run this command again.")
+        return 0
+    try:
+        storyboard = json.loads(storyboard_path.read_text(encoding="utf-8"))
+        scenes = storyboard["scenes"]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise WeeklyDemoError(f"invalid storyboard {storyboard_path}: expected {{\"scenes\":[...]}}") from exc
+    if not isinstance(scenes, list) or not scenes:
+        raise WeeklyDemoError("storyboard must contain at least one scene")
+    for number, scene in enumerate(scenes, start=1):
+        if not isinstance(scene, dict) or not all(isinstance(scene.get(key), str) and scene[key].strip() for key in ("title", "narration")):
+            raise WeeklyDemoError(f"scene {number} needs non-empty title and narration")
+        if not isinstance(scene.get("bullets", []), list):
+            raise WeeklyDemoError(f"scene {number} bullets must be a list")
+    model = Path.home() / "proj" / "models" / "piper" / "en_US-lessac-medium.onnx"
+    config = Path(str(model) + ".json")
+    if not model.exists():
+        raise WeeklyDemoError(f"Piper voice model not found: {model}")
+    segments = run_dir / "media"
+    segments.mkdir(mode=0o700, parents=True, exist_ok=True)
+    built: list[Path] = []
+    piper_project = Path.home() / "proj"
+    for index, scene in enumerate(scenes, start=1):
+        base = segments / f"scene-{index:03d}"
+        wav_path, svg_path, png_path, mp4_path = base.with_suffix(".wav"), base.with_suffix(".svg"), base.with_suffix(".png"), base.with_suffix(".mp4")
+        # Piper accepts text on stdin when no input file is supplied. Reuse
+        # existing narration WAVs when rerendering slide/layout changes.
+        if not wav_path.is_file() or wav_path.stat().st_size == 0:
+            try:
+                speech = subprocess.run(["hatch", "run", "piper:python", "-m", "piper_tts", "-m", str(model), "-c", str(config), "-f", str(wav_path)], input=scene["narration"], check=False, capture_output=True, text=True, cwd=piper_project)
+            except FileNotFoundError as exc:
+                raise WeeklyDemoError("Hatch was not found; install/activate the Piper Hatch project under ~/proj") from exc
+            if speech.returncode:
+                raise WeeklyDemoError(f"Piper failed: {speech.stderr.strip()[-1800:]}")
+        bullets = scene.get("bullets", [])
+        svg_path.write_text(scene_svg(scene["title"], [str(value) for value in bullets], index, len(scenes)), encoding="utf-8")
+        srt_path = base.with_suffix(".srt")
+        audio_probe = run_media_command(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(wav_path)], label="FFprobe")
+        audio_duration = float(audio_probe.stdout.strip())
+        words = scene["narration"].split()
+        captions = [" ".join(words[offset:offset + 6]) for offset in range(0, len(words), 6)] or [scene["title"]]
+        caption_rows = []
+        for caption_index, caption in enumerate(captions):
+            start = audio_duration * caption_index / len(captions)
+            end = audio_duration * (caption_index + 1) / len(captions)
+            wrapped_caption = "\n".join(textwrap.wrap(caption, width=34)[:2])
+            caption_rows.append(f"{caption_index + 1}\n{srt_timestamp(start)} --> {srt_timestamp(end)}\n{wrapped_caption}\n")
+        srt_path.write_text("\n".join(caption_rows), encoding="utf-8")
+        run_media_command(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(svg_path), "-frames:v", "1", str(png_path)], label="FFmpeg SVG renderer")
+        run_media_command(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-loop", "1", "-framerate", "30", "-i", str(png_path), "-i", str(wav_path), "-vf", f"subtitles='{ffmpeg_filter_path(srt_path)}':force_style='FontName=DejaVu Sans,FontSize=16,PrimaryColour=&H00FFFFFF,OutlineColour=&H80000000,BorderStyle=3,Outline=1,Shadow=0,Alignment=2,MarginV=20'", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", str(mp4_path)], label="FFmpeg")
+        built.append(mp4_path)
+    concat_path = segments / "concat.txt"
+    concat_path.write_text("".join(f"file '{path.name}'\n" for path in built), encoding="utf-8")
+    video_path = run_dir / "weekly-demo.mp4"
+    run_media_command(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_path), "-c", "copy", "-movflags", "+faststart", str(video_path)], label="FFmpeg concat")
+    probe = run_media_command(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(video_path)], label="FFprobe")
+    duration = float(probe.stdout.strip())
+    manifest["video"] = {"path": str(video_path), "duration_seconds": round(duration, 2), "storyboard": str(storyboard_path), "captions_burned_in": True}
+    manifest["status"] = "rendered"
+    manifest["updated_at"] = isoformat(now_local())
+    if duration > 300:
+        print(f"ALERT: rendered video is {duration / 60:.1f} minutes, over the five-minute target.")
+    write_json_atomic(manifest_path, manifest)
+    print(f"Rendered video: {video_path} ({duration / 60:.1f} minutes)")
+    print("Review the MP4 before marking the demo complete and advancing its checkpoint.")
+    return 0
+
+
+def command_complete(args: argparse.Namespace) -> int:
+    validate_run_id(args.run_id)
+    output_dir = args.output_dir.expanduser()
+    manifest_path = output_dir / "runs" / args.run_id / "manifest.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise WeeklyDemoError(f"could not read run manifest {manifest_path}: {exc}") from exc
+    if not isinstance(manifest, dict) or manifest.get("run_id") != args.run_id:
+        raise WeeklyDemoError(f"invalid run manifest: {manifest_path}")
+    video = manifest.get("video")
+    if manifest.get("status") not in {"rendered", "completed"} or not isinstance(video, dict):
+        raise WeeklyDemoError("render this run successfully before completing it")
+    video_path = Path(str(video.get("path") or ""))
+    if not video_path.is_file():
+        raise WeeklyDemoError(f"rendered video is missing: {video_path}")
+    now = now_local()
+    state = {
+        "repository": manifest.get("repository", DEFAULT_REPO),
+        "github_user": manifest.get("github_user"),
+        "covered_through": manifest.get("covered_through"),
+        "last_completed_at": isoformat(now),
+        "run_id": args.run_id,
+        "video": str(video_path),
+    }
+    write_json_atomic(output_dir / "state.json", state)
+    manifest["status"] = "completed"
+    manifest["checkpoint_advanced"] = True
+    manifest["completed_at"] = isoformat(now)
+    write_json_atomic(manifest_path, manifest)
+    print(f"Demo marked complete. Next collection starts at {state['covered_through']}.")
+    return 0
+
+
 def command_run(args: argparse.Namespace) -> int:
     repo = args.repo
     if not REPO_RE.fullmatch(repo):
@@ -450,24 +714,34 @@ def command_run(args: argparse.Namespace) -> int:
         if answer not in {"y", "yes"}:
             raise WeeklyDemoError("stopped because the authenticated account was not confirmed")
 
-    raw_events, total_returned = collect_repository_events(repo)
+    raw_events, repo_events_returned = collect_repository_events(repo)
+    user_events, user_events_returned = collect_user_events(actor)
+    comments = collect_issue_comments(repo, since)
+    recent_issues = collect_recent_issues(repo, since)
     warnings: list[str] = [
-        "This initial version checks repository events only; resource-specific comments, reviews, and commit queries are not included yet.",
+        "User events, authored issues/PRs, and issue comments are checked. Review details, review comments, and full commit lists still need dedicated collection.",
         "GitHub's repository events feed may lag by up to six hours.",
+        "The user events feed may be capped and can also be delayed.",
     ]
-    completeness = "partial (initial version checks repository events only)"
+    completeness = "partial (user events, authored issues, and issue comments)"
     earliest_api_time = through - API_LOOKBACK
     if since < earliest_api_time:
         completeness = "partial"
         warnings.append("The requested window begins more than 30 days ago; the events feed omits older events.")
-    if total_returned >= API_EVENT_CAP:
+    if repo_events_returned >= API_EVENT_CAP:
         completeness = "partial"
-        warnings.append("The events feed returned 300 or more events and may be capped; some activity may be missing.")
+        warnings.append("The repository events feed returned 300 or more events and may be capped; user-specific sources were also checked.")
+    if user_events_returned >= API_EVENT_CAP:
+        completeness = "partial"
+        warnings.append("The user events feed returned 300 or more events and may be capped.")
 
     summaries: list[dict[str, Any]] = []
-    for raw_event in raw_events:
+    for raw_event in [*raw_events, *user_events]:
         event_actor = raw_event.get("actor")
         if not isinstance(event_actor, dict) or str(event_actor.get("login") or "").lower() != actor.lower():
+            continue
+        event_repo = raw_event.get("repo")
+        if isinstance(event_repo, dict) and event_repo.get("name") and str(event_repo["name"]).lower() != repo.lower():
             continue
         try:
             created = parse_datetime(str(raw_event.get("created_at") or ""))
@@ -477,7 +751,48 @@ def command_run(args: argparse.Namespace) -> int:
             continue
         item = event_summary(raw_event, repo)
         if item is not None:
+            item["source"] = "user_events" if raw_event in user_events else "repository_events"
             summaries.append(item)
+
+    for comment in comments:
+        user = comment.get("user") if isinstance(comment.get("user"), dict) else {}
+        if str(user.get("login") or "").lower() != actor.lower():
+            continue
+        try:
+            created = parse_datetime(str(comment.get("created_at") or ""))
+        except WeeklyDemoError:
+            continue
+        if since <= created <= through:
+            item = comment_summary(comment, repo)
+            if item is not None:
+                summaries.append(item)
+
+    for issue in recent_issues:
+        user = issue.get("user") if isinstance(issue.get("user"), dict) else {}
+        if str(user.get("login") or "").lower() != actor.lower():
+            continue
+        try:
+            created = parse_datetime(str(issue.get("created_at") or ""))
+        except WeeklyDemoError:
+            continue
+        if since <= created <= through:
+            item = authored_issue_summary(issue, repo)
+            if item is not None:
+                summaries.append(item)
+
+    unique: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for item in summaries:
+        item_type = str(item.get("type") or "")
+        if item_type == "IssueCommentEvent":
+            identity = str(item.get("url") or item.get("id") or "")
+        else:
+            number = re.search(r"#(\d+)", str(item.get("description") or ""))
+            identity = number.group(1) if number else str(item.get("url") or "")
+        key = (item_type, str(item.get("actor") or "").lower(), str(item.get("created_at") or ""), identity)
+        current = unique.get(key)
+        if current is None or item.get("source") in {"repository_issue_comments", "repository_issues"}:
+            unique[key] = item
+    summaries = list(unique.values())
     summaries.sort(key=lambda item: item["created_at"])
 
     notes, note_sources = load_notes(args)
@@ -496,8 +811,11 @@ def command_run(args: argparse.Namespace) -> int:
         "previous_checkpoint": state,
         "coverage": {
             "status": completeness,
-            "sources_checked": ["repository_events"],
-            "events_returned_by_api": total_returned,
+            "sources_checked": ["repository_events", "user_events", "repository_issue_comments", "repository_issues"],
+            "events_returned_by_api": repo_events_returned,
+            "user_events_returned_by_api": user_events_returned,
+            "issue_comments_returned_by_api": len(comments),
+            "recent_issues_returned_by_api": len(recent_issues),
             "matching_actor_events_in_window": len(summaries),
             "warnings": warnings,
         },
@@ -556,6 +874,15 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--notes", help="additional work notes not shown on GitHub")
     run_parser.add_argument("--notes-file", type=Path, help="read additional work notes from a file")
     run_parser.set_defaults(handler=command_run)
+
+    render_parser = subparsers.add_parser("render", help="render a storyboard as a narrated MP4")
+    render_parser.add_argument("run_id", help="ID printed when the draft was created")
+    render_parser.add_argument("--storyboard", type=Path, help="storyboard JSON (defaults to the run's storyboard.json)")
+    render_parser.set_defaults(handler=command_render)
+
+    complete_parser = subparsers.add_parser("complete", help="advance the checkpoint after the user approves the video")
+    complete_parser.add_argument("run_id", help="ID printed when the draft was created")
+    complete_parser.set_defaults(handler=command_complete)
     return parser
 
 
