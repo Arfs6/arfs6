@@ -100,7 +100,7 @@ Install the CLI and its OpenCode skill with `./setup.sh --no-timer`. The initial
 version collects recent repository events and prepares a draft; it does not yet
 render a video or advance the checkpoint. GitHub limits the events feed's
 lookback, so the draft reports when activity coverage may be incomplete. Piper
-is already set up separately under `~/proj` for the later narration step.
+is already set up separately under `~/proj/tts` for the later narration step.
 
 ## Encrypted idea notes
 
@@ -317,7 +317,7 @@ GitHub activity and notes for work that GitHub does not capture. Install the
 dotfiles links in `dotfiles.manifest`, then run `weekly-demo status` and
 `weekly-demo run`. The skill presents the collected activity inline, prepares
 an editable storyboard, and renders an MP4 under
-`~/videos/cuelabs-weekly-demo/runs/` using Piper from `~/proj` and FFmpeg.
+`~/videos/cuelabs-weekly-demo/runs/` using Piper from `~/proj/tts` and FFmpeg.
 
 The generated storyboard JSON uses `{"scenes":[{"title":"...",
 "narration":"...","bullets":["..."]}]}`. Edit it to refine scene order,
@@ -328,7 +328,9 @@ user), issues and PRs they authored, and their repository issue comments. It
 filters duplicate records and routine status comments. Coverage is reported as
 partial while review details, review comments, complete commit lists, and
 GitHub feed caps may leave gaps.
-The Lessac medium voice model is expected at
-`~/proj/models/piper/en_US-lessac-medium.onnx`. Once the user approves the
+The default male voice is Piper's Bryce medium model at
+`~/proj/tts/models/piper/en_US-bryce-medium.onnx`. Select another installed model
+with `weekly-demo render <run-id> --voice en_US-name-medium`, or set
+`WEEKLY_DEMO_PIPER_VOICE`. Once the user approves the
 video, run `weekly-demo complete <run-id>` to save the activity cutoff for the
 next demo. Rendering alone does not advance the checkpoint.

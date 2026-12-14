@@ -20,6 +20,7 @@ from typing import Any
 
 DEFAULT_REPO = "cuesoftinc/upstat"
 DEFAULT_OUTPUT = Path.home() / "videos" / "cuelabs-weekly-demo"
+DEFAULT_PIPER_VOICE = "en_US-bryce-medium"
 API_LOOKBACK = timedelta(days=30)
 API_EVENT_CAP = 300
 BOILERPLATE_COMMENTS = {
@@ -34,6 +35,7 @@ BOILERPLATE_COMMENTS = {
     "on it",
 }
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+VOICE_RE = re.compile(r"^[a-z]{2}_[A-Z]{2}-[a-z0-9_]+-(?:x_low|low|medium|high)$")
 
 
 class WeeklyDemoError(Exception):
@@ -504,8 +506,8 @@ def command_resume(args: argparse.Namespace) -> int:
 
 
 def validate_run_id(run_id: str) -> None:
-    if not re.fullmatch(r"\d{8}T\d{6}Z-[a-f0-9]{6}", run_id):
-        raise WeeklyDemoError("run ID must look like 20261209T153000Z-a1b2c3")
+    if not re.fullmatch(r"(?:\d{8}T\d{6}Z|week-\d+-\d{8}T\d{6}Z)-[a-f0-9]{6}", run_id):
+        raise WeeklyDemoError("run ID must look like week-6-20261209T153000Z-a1b2c3")
 
 
 def run_media_command(command: list[str], *, label: str) -> subprocess.CompletedProcess[str]:
@@ -523,7 +525,7 @@ def svg_escape(value: str) -> str:
     return html.escape(value, quote=True)
 
 
-def scene_svg(title: str, bullets: list[str], index: int, count: int) -> str:
+def scene_svg(title: str, bullets: list[str]) -> str:
     rows: list[str] = []
     y = 290
     for bullet in bullets[:5]:
@@ -538,8 +540,7 @@ def scene_svg(title: str, bullets: list[str], index: int, count: int) -> str:
 <text x="150" y="164" class="eyebrow">UPSTAT · WEEKLY INTERNSHIP DEMO</text>
 <text x="150" y="235" class="title">{svg_escape(title[:90])}</text>
 {''.join(rows)}
-<text x="150" y="546" class="footer">Generated slides · {index:02d} / {count:02d}</text>
-<style>.eyebrow{{font:600 20px sans-serif;fill:#72e2d3;letter-spacing:3px}}.title{{font:700 42px sans-serif;fill:#fff}}.body{{font:400 28px sans-serif;fill:#e5edf5}}.footer{{font:400 18px sans-serif;fill:#9badc3}}</style></svg>'''
+<style>.eyebrow{{font:600 20px sans-serif;fill:#72e2d3;letter-spacing:3px}}.title{{font:700 42px sans-serif;fill:#fff}}.body{{font:400 28px sans-serif;fill:#e5edf5}}</style></svg>'''
 
 
 def ffmpeg_filter_path(path: Path) -> str:
@@ -571,13 +572,18 @@ def command_render(args: argparse.Namespace) -> int:
     selected = [item for item in activities if isinstance(item, dict) and item.get("include_by_default")]
     notes = manifest.get("notes", {})
     notes_text = str(notes.get("text") or "") if isinstance(notes, dict) else ""
+    voice = args.voice or os.environ.get("WEEKLY_DEMO_PIPER_VOICE", DEFAULT_PIPER_VOICE)
+    if not VOICE_RE.fullmatch(voice):
+        raise WeeklyDemoError("voice must be a Piper model name such as en_US-bryce-medium")
     storyboard_path = args.storyboard.expanduser() if args.storyboard else run_dir / "storyboard.json"
     if not storyboard_path.exists():
-        scenes: list[dict[str, Any]] = [{"title": "This week at a glance", "narration": f"This demo covers {len(selected)} selected Upstat activities.", "bullets": [f"{len(selected)} selected GitHub activities", "Additional work notes included" if notes_text else "No additional notes supplied"]}]
+        scenes: list[dict[str, Any]] = []
         for item in selected:
             scenes.append({"title": item["description"], "narration": item["description"], "bullets": [item["type"], item["created_at"][:10], item["url"]]})
         if notes_text:
             scenes.append({"title": "Work beyond GitHub", "narration": notes_text, "bullets": notes_text.splitlines()[:5]})
+        if not scenes:
+            raise WeeklyDemoError("no selected activity or user notes are available to make a demo")
         write_json_atomic(storyboard_path, {"scenes": scenes})
         print(f"Created starter storyboard for agent editing: {storyboard_path}")
         print("Review and improve its narration and slides, then run this command again.")
@@ -594,14 +600,14 @@ def command_render(args: argparse.Namespace) -> int:
             raise WeeklyDemoError(f"scene {number} needs non-empty title and narration")
         if not isinstance(scene.get("bullets", []), list):
             raise WeeklyDemoError(f"scene {number} bullets must be a list")
-    model = Path.home() / "proj" / "models" / "piper" / "en_US-lessac-medium.onnx"
+    piper_project = Path.home() / "proj" / "tts"
+    model = piper_project / "models" / "piper" / f"{voice}.onnx"
     config = Path(str(model) + ".json")
     if not model.exists():
         raise WeeklyDemoError(f"Piper voice model not found: {model}")
     segments = run_dir / "media"
     segments.mkdir(mode=0o700, parents=True, exist_ok=True)
     built: list[Path] = []
-    piper_project = Path.home() / "proj"
     for index, scene in enumerate(scenes, start=1):
         base = segments / f"scene-{index:03d}"
         wav_path, svg_path, png_path, mp4_path = base.with_suffix(".wav"), base.with_suffix(".svg"), base.with_suffix(".png"), base.with_suffix(".mp4")
@@ -611,11 +617,11 @@ def command_render(args: argparse.Namespace) -> int:
             try:
                 speech = subprocess.run(["hatch", "run", "piper:python", "-m", "piper_tts", "-m", str(model), "-c", str(config), "-f", str(wav_path)], input=scene["narration"], check=False, capture_output=True, text=True, cwd=piper_project)
             except FileNotFoundError as exc:
-                raise WeeklyDemoError("Hatch was not found; install/activate the Piper Hatch project under ~/proj") from exc
+                raise WeeklyDemoError("Hatch was not found; install/activate the Piper Hatch project under ~/proj/tts") from exc
             if speech.returncode:
                 raise WeeklyDemoError(f"Piper failed: {speech.stderr.strip()[-1800:]}")
         bullets = scene.get("bullets", [])
-        svg_path.write_text(scene_svg(scene["title"], [str(value) for value in bullets], index, len(scenes)), encoding="utf-8")
+        svg_path.write_text(scene_svg(scene["title"], [str(value) for value in bullets]), encoding="utf-8")
         srt_path = base.with_suffix(".srt")
         audio_probe = run_media_command(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(wav_path)], label="FFprobe")
         audio_duration = float(audio_probe.stdout.strip())
@@ -637,7 +643,7 @@ def command_render(args: argparse.Namespace) -> int:
     run_media_command(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_path), "-c", "copy", "-movflags", "+faststart", str(video_path)], label="FFmpeg concat")
     probe = run_media_command(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(video_path)], label="FFprobe")
     duration = float(probe.stdout.strip())
-    manifest["video"] = {"path": str(video_path), "duration_seconds": round(duration, 2), "storyboard": str(storyboard_path), "captions_burned_in": True}
+    manifest["video"] = {"path": str(video_path), "duration_seconds": round(duration, 2), "storyboard": str(storyboard_path), "captions_burned_in": True, "voice": voice}
     manifest["status"] = "rendered"
     manifest["updated_at"] = isoformat(now_local())
     if duration > 300:
@@ -672,13 +678,18 @@ def command_complete(args: argparse.Namespace) -> int:
         "last_completed_at": isoformat(now),
         "run_id": args.run_id,
         "video": str(video_path),
+        "shared_by_user": bool(args.shared or manifest.get("shared_by_user")),
     }
     write_json_atomic(output_dir / "state.json", state)
     manifest["status"] = "completed"
     manifest["checkpoint_advanced"] = True
     manifest["completed_at"] = isoformat(now)
+    if args.shared:
+        manifest["shared_by_user"] = True
+        manifest["shared_confirmed_at"] = isoformat(now)
     write_json_atomic(manifest_path, manifest)
-    print(f"Demo marked complete. Next collection starts at {state['covered_through']}.")
+    shared_message = " The user confirmed the video was shared." if args.shared else ""
+    print(f"Demo marked complete. Next collection starts at {state['covered_through']}.{shared_message}")
     return 0
 
 
@@ -796,7 +807,10 @@ def command_run(args: argparse.Namespace) -> int:
     summaries.sort(key=lambda item: item["created_at"])
 
     notes, note_sources = load_notes(args)
-    run_id = f"{now.astimezone(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:6]}"
+    utc_now = now.astimezone(timezone.utc)
+    first_week_start = datetime(2026, 11, 2, tzinfo=timezone.utc)
+    week_number = ((utc_now.date() - first_week_start.date()).days // 7) + 1
+    run_id = f"week-{week_number}-{utc_now.strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:6]}"
     run_dir = output_dir / "runs" / run_id
     manifest_path = run_dir / "manifest.json"
     manifest = {
@@ -878,10 +892,12 @@ def build_parser() -> argparse.ArgumentParser:
     render_parser = subparsers.add_parser("render", help="render a storyboard as a narrated MP4")
     render_parser.add_argument("run_id", help="ID printed when the draft was created")
     render_parser.add_argument("--storyboard", type=Path, help="storyboard JSON (defaults to the run's storyboard.json)")
+    render_parser.add_argument("--voice", help=f"Piper voice model (default: {DEFAULT_PIPER_VOICE}; WEEKLY_DEMO_PIPER_VOICE also works)")
     render_parser.set_defaults(handler=command_render)
 
     complete_parser = subparsers.add_parser("complete", help="advance the checkpoint after the user approves the video")
     complete_parser.add_argument("run_id", help="ID printed when the draft was created")
+    complete_parser.add_argument("--shared", action="store_true", help="record that the user has shared the video")
     complete_parser.set_defaults(handler=command_complete)
     return parser
 

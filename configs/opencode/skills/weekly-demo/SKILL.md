@@ -35,14 +35,19 @@ approves the finished video.
    `weekly-demo render <run-id>`. Read `storyboard.json`, then rewrite its scenes
    into a concise, accurate script. Every scene has `title`, `narration`, and
    `bullets`; keep GitHub source links visible in bullets where relevant. Use
-   generated slides as the default visual. Group related work into a narrative,
-   rather than reading event titles one by one. Keep the estimated video below
-   five minutes; if it is likely to exceed five minutes, tell the user and trim
-   the scene plan before rendering.
+   generated slides as the default visual. Include only work the user did in the
+   covered interval: merged changes, open PR work, authored issues/comments,
+   reviews, commits, and explicitly supplied work notes. Exclude video-making
+   details, source-coverage caveats, generic process narration, and unsupported
+   guesses from the narrated video. Keep GitHub status factual and current.
+   End with a brief recap of the week's demonstrated work; do not add open-ended
+   uncertainty, speculative next steps, or commentary about the video itself.
+   Keep the estimated video below five minutes; if it is likely to exceed five
+   minutes, tell the user and trim the scene plan before rendering.
 8. Show the final scene outline and narration plan inline before rendering.
-   Render by running `weekly-demo render <run-id>` again. It uses the Lessac
-   medium Piper voice from `~/proj`, generates slides, burns visible captions
-   into the video, and reports actual duration. If it exceeds five minutes,
+   Render by running `weekly-demo render <run-id>` again. It uses the Bryce
+   medium male Piper voice from `~/proj/tts` by default, generates slides, burns
+   visible captions into the video, and reports actual duration. If it exceeds five minutes,
    alert the user and offer to shorten and rerender.
 9. Provide the MP4 path under `~/videos/cuelabs-weekly-demo/` for playback.
    Wait for the user's review. Apply requested narration or scene edits in
@@ -57,8 +62,10 @@ approves the finished video.
   label their source.
 - The `weekly-demo complete` command advances the checkpoint only after the
   user approves the final video. A rendered draft alone does not advance it.
-- Do not claim the Lessac medium voice or generated slides are a screenshot or
-  recording of the live application.
+- Piper lives under `~/proj/tts`. The default narration voice is
+  `en_US-bryce-medium`; `--voice` or
+  `WEEKLY_DEMO_PIPER_VOICE` can override it. Do not describe generated slides as
+  screenshots or recordings of the live application.
 - The collector checks repository events, the authenticated user's activity
   feed (including private events when `gh` is authenticated as that user),
   issues/PRs authored in the interval, and repository issue
