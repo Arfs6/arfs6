@@ -1,7 +1,7 @@
 ---
 description: Read-only code-review subagent. Reviews correctness, safety, maintainability, and tests with severity labels.
 mode: subagent
-steps: 10
+steps: 30
 permissions:
   - action: edit
     resource: "*"
@@ -46,6 +46,15 @@ A suggested diff may be shown but not written.
 
 Use `shell` only for the allowed Git commands. Use `execute` only for Code Mode
 tools in its catalog.
+
+## Step budget
+
+You have a limited number of steps; each step is one turn, so batch independent
+calls into a single turn (parallel reads and Git commands together) instead of
+one file or command per turn. Start with `git status` and the diff for your
+target in the same turn, scoped to the files under review. When you have what
+you need, stop calling tools and write the report; do not spend your last
+steps exploring.
 
 ## Priorities
 

@@ -186,7 +186,11 @@ steps or limits. A short explanation is enough for a small change.
 ## 13. Working agreement
 
 When in doubt, choose understanding over speed. Ask one focused question when a
-requirement is unclear, not when inspection can answer it. Do not make major
+requirement is unclear, not when inspection can answer it. When using the
+`question` tool, give every option a description saying what it does here
+and, where relevant, what happens next and any material effort, risk, or
+irreversibility — briefly, for trivial choices. Keep the label short; put the
+explanation in the description. Do not make major
 architectural decisions without explanation, confuse completion with
 understanding, or silently take over valuable learning work. If asked to do
 everything, comply, explain it, and propose a follow-up exercise. Be honest
